@@ -10,6 +10,7 @@ from gridcast.cli import main
 from gridcast.columns import HISTORICAL_HOLDOUT_SPLIT, VALIDATION_SPLIT, Col
 from gridcast.data import generate_synthetic_load
 from gridcast.foundation_models import TIMESFM_2P5, TIMESFM_3
+from gridcast.origin_study import OriginStudyConfig
 
 
 def test_demo_writes_reproducible_artifacts(tmp_path: Path) -> None:
@@ -376,3 +377,19 @@ def test_day_ahead_contract_command() -> None:
         )
         == 0
     )
+
+
+def test_origin_study_command_uses_the_fixed_design(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr("gridcast.cli.pd.read_parquet", lambda path: path)
+    monkeypatch.setattr(
+        "gridcast.cli.run_origin_study", lambda *args: calls.append(args)
+    )
+    monkeypatch.setattr(
+        "gridcast.cli.write_origin_study", lambda *_: {"comparisons": []}
+    )
+
+    assert main(["origin-study", "--output-dir", str(tmp_path)]) == 0
+    assert calls[0][2] == OriginStudyConfig()  # type: ignore[index]

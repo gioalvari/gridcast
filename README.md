@@ -56,6 +56,9 @@ A separate [frozen one-shot protocol](FROZEN_EVALUATION.md) reserves a recent
 PJM East period before data access or model execution. It remains in `draft`
 until an authorized Data Miner snapshot and redacted raw manifest are hashed.
 
+A validation-only study of [forecast-origin features](ORIGIN_FEATURES.md) reduces the
+error of the load-only LightGBM model by 4.7%. It does not change the published results.
+
 ## Quick start
 
 Requirements: Python 3.11+ and
