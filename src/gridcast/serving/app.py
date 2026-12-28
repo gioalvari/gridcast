@@ -556,9 +556,13 @@ async def _forecast(
     metrics: ServingMetrics,
     settings: ServingSettings,
 ) -> ForecastResult:
+    timestamps = [record.timestamp for record in payload.history]
+    if len({timestamp.utcoffset() for timestamp in timestamps}) > 1:
+        # Local offsets change at daylight-saving transitions.
+        timestamps = [timestamp.astimezone(UTC) for timestamp in timestamps]
     history = pd.DataFrame(
         {
-            Col.TIMESTAMP: [record.timestamp for record in payload.history],
+            Col.TIMESTAMP: timestamps,
             Col.TARGET: [record.load_mw for record in payload.history],
         }
     )

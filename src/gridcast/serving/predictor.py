@@ -47,6 +47,8 @@ class Predictor:
             <= min(MAX_HORIZON_HOURS, self.bundle.manifest.horizon_hours)
         ):
             raise ValueError("horizon_hours must be between 1 and 168")
+        if history[Col.TIMESTAMP].dt.tz is None:
+            raise InvalidHistoryError("history timestamps must be timezone-aware")
         origin = history[Col.TIMESTAMP].iloc[-1] + pd.Timedelta(hours=1)
         future = pd.DataFrame(
             {
@@ -58,6 +60,10 @@ class Predictor:
             }
         )
         combined = pd.concat([history, future], ignore_index=True)
+        # Calendar features must use the clock the model was trained on.
+        combined[Col.TIMESTAMP] = combined[Col.TIMESTAMP].dt.tz_convert(
+            self.bundle.manifest.calendar_timezone
+        )
         features = build_forecast_features(combined).iloc[-horizon_hours:][
             BASE_FEATURE_COLUMNS
         ]
