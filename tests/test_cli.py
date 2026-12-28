@@ -388,7 +388,8 @@ def test_origin_study_command_uses_the_fixed_design(
         "gridcast.cli.run_origin_study", lambda *args: calls.append(args)
     )
     monkeypatch.setattr(
-        "gridcast.cli.write_origin_study", lambda *_: {"comparisons": []}
+        "gridcast.cli.write_origin_study",
+        lambda *_: dict.fromkeys(("comparisons", "difference_comparisons"), []),
     )
 
     assert main(["origin-study", "--output-dir", str(tmp_path)]) == 0

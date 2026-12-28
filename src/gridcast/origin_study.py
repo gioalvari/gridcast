@@ -21,6 +21,7 @@ from gridcast.models import LightGBMLoadForecaster
 from gridcast.origin_features import (
     DAY_HOURS,
     WEEK_HOURS,
+    OriginFeature,
     build_origin_features,
     training_origins,
 )
@@ -30,7 +31,14 @@ DELAYED_LOAD = "lightgbm"
 DELAYED_EXOGENOUS = "lightgbm_exogenous"
 ORIGIN_LOAD = "lightgbm_origin"
 ORIGIN_EXOGENOUS = "lightgbm_origin_exogenous"
+DIFFERENCE_LOAD = "lightgbm_origin_difference"
+DIFFERENCE_EXOGENOUS = "lightgbm_origin_difference_exogenous"
 COMPARISONS = ((ORIGIN_LOAD, DELAYED_LOAD), (ORIGIN_EXOGENOUS, DELAYED_EXOGENOUS))
+# Planned after the first family was known, so it is adjusted and reported apart.
+DIFFERENCE_COMPARISONS = (
+    (DIFFERENCE_LOAD, ORIGIN_LOAD),
+    (DIFFERENCE_EXOGENOUS, ORIGIN_EXOGENOUS),
+)
 HORIZON_DAY = "horizon_day"
 ABSOLUTE_ERROR = "absolute_error"
 
@@ -94,8 +102,8 @@ def run_origin_study(
     data = data.iloc[:study_end].reset_index(drop=True)
     exogenous = build_exogenous_features(data, weather)
     feature_sets = {
-        (DELAYED_LOAD, ORIGIN_LOAD): exogenous[BASE_FEATURE_COLUMNS],
-        (DELAYED_EXOGENOUS, ORIGIN_EXOGENOUS): exogenous,
+        (DELAYED_LOAD, ORIGIN_LOAD, DIFFERENCE_LOAD): exogenous[BASE_FEATURE_COLUMNS],
+        (DELAYED_EXOGENOUS, ORIGIN_EXOGENOUS, DIFFERENCE_EXOGENOUS): exogenous,
     }
     target = data[Col.TARGET].astype(float)
     frames = []
@@ -113,7 +121,8 @@ def run_origin_study(
         past_origins = training_origins(
             origin, config.max_train_hours, WEEK_HOURS, config.origin_step_hours
         )
-        for (delayed_name, origin_name), features in feature_sets.items():
+        for names, features in feature_sets.items():
+            delayed_name, origin_name, difference_name = names
             predictions[delayed_name] = (
                 LightGBMLoadForecaster(n_estimators=config.n_estimators)
                 .fit(features.iloc[train_start:origin], target.iloc[train_start:origin])
@@ -123,9 +132,18 @@ def run_origin_study(
                 features, target, past_origins
             )
             forecast_rows, _ = build_origin_features(features, target, [origin])
+            train_target = target.iloc[positions].reset_index(drop=True)
             predictions[origin_name] = (
                 LightGBMLoadForecaster(n_estimators=config.n_estimators)
-                .fit(train_rows, target.iloc[positions].reset_index(drop=True))
+                .fit(train_rows, train_target)
+                .predict(forecast_rows)
+            )
+            last_day = OriginFeature.SAME_HOUR_LAST_DAY.value
+            predictions[difference_name] = forecast_rows[last_day].to_numpy(
+                dtype=np.float64
+            ) + (
+                LightGBMLoadForecaster(n_estimators=config.n_estimators)
+                .fit(train_rows, train_target - train_rows[last_day])
                 .predict(forecast_rows)
             )
         actual = target.iloc[origin:end].to_numpy(dtype=np.float64)
@@ -146,6 +164,32 @@ def run_origin_study(
     return pd.concat(frames, ignore_index=True)
 
 
+def _paired_comparisons(
+    weekly: pd.DataFrame,
+    indices: NDArray[np.int64],
+    family: tuple[tuple[str, str], ...],
+) -> list[dict[str, object]]:
+    """Compare weekly errors with Bonferroni adjustment inside one family."""
+    tail = 0.05 / len(family) / 2
+    comparisons: list[dict[str, object]] = []
+    for candidate, reference in family:
+        gain = (weekly[reference] - weekly[candidate]).to_numpy(dtype=np.float64)
+        lower, upper = np.quantile(gain[indices].mean(axis=1), [tail, 1 - tail])
+        comparisons.append(
+            {
+                "candidate": candidate,
+                "reference": reference,
+                "improvement_mw": float(gain.mean()),
+                "improvement_percent": float(
+                    100 * gain.mean() / weekly[reference].mean()
+                ),
+                "adjusted_interval_mw": [float(lower), float(upper)],
+                "weekly_wins": int((gain > 0).sum()),
+            }
+        )
+    return comparisons
+
+
 def summarize_origin_study(
     forecasts: pd.DataFrame, config: OriginStudyConfig
 ) -> dict[str, object]:
@@ -162,24 +206,6 @@ def summarize_origin_study(
         config.replicates,
         np.random.Generator(np.random.PCG64(config.seed)),
     )
-    # Bonferroni adjustment over the two planned comparisons.
-    tail = 0.05 / len(COMPARISONS) / 2
-    comparisons = []
-    for candidate, reference in COMPARISONS:
-        gain = (weekly[reference] - weekly[candidate]).to_numpy(dtype=np.float64)
-        lower, upper = np.quantile(gain[indices].mean(axis=1), [tail, 1 - tail])
-        comparisons.append(
-            {
-                "candidate": candidate,
-                "reference": reference,
-                "improvement_mw": float(gain.mean()),
-                "improvement_percent": float(
-                    100 * gain.mean() / weekly[reference].mean()
-                ),
-                "adjusted_interval_mw": [float(lower), float(upper)],
-                "weekly_wins": int((gain > 0).sum()),
-            }
-        )
     return {
         "config": asdict(config),
         "folds": len(weekly),
@@ -190,7 +216,10 @@ def summarize_origin_study(
             str(name): [float(value) for value in row]
             for name, row in by_day.iterrows()
         },
-        "comparisons": comparisons,
+        "comparisons": _paired_comparisons(weekly, indices, COMPARISONS),
+        "difference_comparisons": _paired_comparisons(
+            weekly, indices, DIFFERENCE_COMPARISONS
+        ),
     }
 
 

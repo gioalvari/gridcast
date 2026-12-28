@@ -6,7 +6,7 @@ the forecast origin: the same hour of the last observed day, the mean of the las
 and week, the change from the previous week, and the horizon hour.
 
 ```bash
-make origin-study   # about 12 minutes on a laptop
+make origin-study   # about 20 minutes on a laptop
 ```
 
 ## Design
@@ -17,7 +17,7 @@ make origin-study   # about 12 minutes on a laptop
   horizon ends before the evaluated week starts.
 - Same LightGBM parameters for every variant.
 - Recent temperature is not used, because ERA5 is published with a delay of days.
-- Two planned comparisons, four-week circular block bootstrap, Bonferroni adjustment.
+- Two planned comparisons per experiment, four-week circular block bootstrap, Bonferroni adjustment.
 
 ## Results
 
@@ -37,13 +37,37 @@ make origin-study   # about 12 minutes on a laptop
 ## Interpretation
 
 Origin features help mostly on the first day (about 14%) and fade after day four.
-The daily naive forecast is still much better on day one, so LightGBM does not yet
-exploit recent load fully. Predicting the difference from the last observed day is a
-candidate for a separate study.
+The daily naive forecast is still better on day one, but every fold starts on a
+Friday, which resembles the Thursday it copies. Over the same year the daily naive
+error is 1,730 MW on Fridays, 2,181 MW on average, and 3,107 MW on Mondays.
+
+## Follow-up: predicting the difference from the last observed day
+
+The second experiment keeps the origin features and trains LightGBM on the difference
+from the same hour of the last observed day. It was planned after the results above,
+so its two comparisons form a separate family.
+
+| Model | MAE (MW) | Day 1 | Day 6 | Day 7 |
+|---|---:|---:|---:|---:|
+| Load only + origin | 2,849 | 2,450 | 2,870 | 2,965 |
+| Load only + origin, difference | 2,860 | 2,184 | 3,009 | 3,079 |
+| Exogenous + origin | 2,843 | 2,401 | 2,897 | 2,967 |
+| Exogenous + origin, difference | 2,865 | 2,126 | 3,058 | 3,141 |
+
+| Comparison | Improvement | Adjusted interval (MW) | Weekly wins | Conclusion |
+|---|---:|---:|---:|---|
+| Load only | -10 MW (-0.4%) | [-124, 100] | 31 / 52 | No improvement shown |
+| Exogenous | -22 MW (-0.8%) | [-168, 122] | 28 / 52 | No improvement shown |
+
+The difference target lowers the day-one error by about 11% but raises it on the last
+days, so the weekly error does not improve. It is not adopted. Using it only for the
+first day is a hypothesis suggested by this table, and needs different data to test.
 
 ## Limitations
 
 - The last 12 folds were already used in earlier validation work and in a pilot of
   this idea, so the year is not entirely fresh evidence.
-- All origins start at the same hour of day. Other hours are untested.
+- Every fold starts on a Friday at the same hour. Day-one results describe Fridays
+  only, and other start days and hours are untested.
+- Both experiments use the same validation year.
 - The published benchmark and the serving model are unchanged.
