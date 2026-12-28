@@ -3,7 +3,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import cast
 
-import matplotlib
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
@@ -19,10 +18,8 @@ from gridcast.metrics import (
 )
 from gridcast.models import LightGBMQuantileForecaster
 from gridcast.pjm import validate_hourly_load
+from gridcast.plotting import load_pyplot
 from gridcast.provenance import build_experiment_manifest, write_manifest
-
-matplotlib.use("Agg")
-from matplotlib import pyplot as plt  # noqa: E402
 
 LOWER_QUANTILE = 0.1
 MEDIAN_QUANTILE = 0.5
@@ -631,6 +628,7 @@ def _weekly_coverage_metrics(forecasts: pd.DataFrame) -> pd.DataFrame:
 def _plot_latest_interval(forecasts: pd.DataFrame, output_path: Path) -> None:
     holdout = forecasts.loc[forecasts[Col.SPLIT].eq(HISTORICAL_HOLDOUT_SPLIT)]
     latest = holdout.loc[holdout[Col.FOLD].eq(holdout[Col.FOLD].max())]
+    plt = load_pyplot()
     figure, axis = plt.subplots(figsize=(14, 5))
     timestamps = latest[Col.TIMESTAMP]
     axis.fill_between(
@@ -656,6 +654,7 @@ def _plot_latest_interval(forecasts: pd.DataFrame, output_path: Path) -> None:
 
 def _plot_calibration(metrics: pd.DataFrame, output_path: Path) -> None:
     holdout = metrics.loc[metrics[Col.SPLIT].eq(HISTORICAL_HOLDOUT_SPLIT)].iloc[0]
+    plt = load_pyplot()
     figure, axis = plt.subplots(figsize=(7, 5))
     labels = ["Target", "Raw", "Global", "Hourly", "Rolling"]
     values = [
@@ -683,6 +682,7 @@ def _plot_calibration(metrics: pd.DataFrame, output_path: Path) -> None:
 
 def _plot_hourly_coverage(metrics: pd.DataFrame, output_path: Path) -> None:
     holdout = metrics.loc[metrics[Col.SPLIT].eq(HISTORICAL_HOLDOUT_SPLIT)]
+    plt = load_pyplot()
     figure, axis = plt.subplots(figsize=(12, 5))
     axis.axhline(TARGET_COVERAGE, color="#ff7d00", label="target", linewidth=2)
     axis.plot(holdout[Col.HOUR], holdout["global_coverage"], label="global conformal")

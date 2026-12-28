@@ -10,7 +10,7 @@
 | Metrics/logging | Partial | Prometheus and JSON request logs exist; no deployed dashboard/retention policy |
 | Local rollout evidence | Done | `deploy/`, `load/`, `rollout-bad-canary`, `serving-e2e` CI |
 | Container hardening | Done | non-root serving target, read-only CI run, `/tmp` only |
-| Dependency/image audit | Done | CI runs pip-audit and Trivy (HIGH/CRITICAL, no ignore file); runtime image drops pip/setuptools/wheel and applies Debian security updates |
+| Dependency/image audit | Done | CI runs pip-audit (one documented exception: GHSA-fhjh-xqqj-cjf5, LightGBM SHAP on crafted models, no fix released and SHAP is never computed) and Trivy (HIGH/CRITICAL, no ignore file); charts and dashboard packages are excluded from runtime images; runtime image drops pip/setuptools/wheel and applies Debian security updates |
 | AWS deployment | Not done | `infra/terraform` is static reference only, never applied |
 | AWS progressive rollout | Partial | CodeDeploy/ADOT reference is defined; no account validation or real alarms |
 | Authentication/authorization | Not done | Demo exposes no authN/authZ; use API Gateway/ALB auth or mTLS before public use |

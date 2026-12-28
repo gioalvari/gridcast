@@ -8,7 +8,6 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-import matplotlib
 import pandas as pd
 import psutil
 
@@ -17,10 +16,8 @@ from gridcast.columns import Col
 from gridcast.features import build_exogenous_features, build_forecast_features
 from gridcast.models import LightGBMLoadForecaster
 from gridcast.pjm import validate_hourly_load
+from gridcast.plotting import load_pyplot
 from gridcast.weather import validate_temperature_data
-
-matplotlib.use("Agg")
-from matplotlib import pyplot as plt  # noqa: E402
 
 WEEKLY_BASELINE = "seasonal_naive_168h"
 LIGHTGBM_BASE = "lightgbm"
@@ -295,6 +292,7 @@ def _percentile(values: list[float], probability: float) -> float:
 
 
 def _plot_latency(measurements: pd.DataFrame, output_path: Path) -> None:
+    plt = load_pyplot()
     figure, axis = plt.subplots(figsize=(9, 5))
     axis.barh(
         measurements[Col.MODEL],

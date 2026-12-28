@@ -10,15 +10,12 @@ dependencies = [
     "fastapi>=0.116",
     "httpx>=0.28",
     "lightgbm>=4.6",
-    "matplotlib>=3.9",
     "numpy>=2.0,<2.5",
     "pandas>=2.2",
-    "plotly>=6.0",
     "psutil>=7.0",
     "prometheus-client>=0.21",
     "pyarrow>=17.0",
     "scikit-learn>=1.6",
-    "streamlit>=1.47",
     "uvicorn>=0.35",
 ]
 
@@ -28,6 +25,7 @@ Documentation = "https://github.com/gioalvari/gridcast#readme"
 
 [project.optional-dependencies]
 dev = [
+    "gridcast[reports]",
     "mypy>=1.15",
     "pandas-stubs>=2.2",
     "pytest>=8.3",
@@ -38,6 +36,11 @@ dev = [
 extended = [
     "catboost>=1.2.8",
     "xgboost>=3.0",
+]
+reports = [
+    "matplotlib>=3.9",
+    "plotly>=6.0",
+    "streamlit>=1.47",
 ]
 serving = [
     "boto3>=1.35",
