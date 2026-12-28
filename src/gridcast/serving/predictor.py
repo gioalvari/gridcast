@@ -9,8 +9,13 @@ from numpy.typing import NDArray
 from gridcast.baselines import SeasonalNaiveForecaster
 from gridcast.columns import Col
 from gridcast.features import BASE_FEATURE_COLUMNS, build_forecast_features
+from gridcast.origin_features import build_origin_features
 from gridcast.pjm import validate_hourly_load
-from gridcast.serving.bundle import MAX_HORIZON_HOURS, LoadedBundle
+from gridcast.serving.bundle import (
+    MAX_HORIZON_HOURS,
+    SERVING_FEATURE_COLUMNS,
+    LoadedBundle,
+)
 
 
 @dataclass(frozen=True)
@@ -55,7 +60,7 @@ class Predictor:
                 Col.TIMESTAMP: pd.date_range(
                     start=origin, periods=horizon_hours, freq="h", tz=origin.tz
                 ),
-                # Any positive placeholder is safe: target features are delayed >=168h.
+                # Any positive placeholder is safe: features read only observed load.
                 Col.TARGET: np.ones(horizon_hours, dtype=float),
             }
         )
@@ -64,9 +69,13 @@ class Predictor:
         combined[Col.TIMESTAMP] = combined[Col.TIMESTAMP].dt.tz_convert(
             self.bundle.manifest.calendar_timezone
         )
-        features = build_forecast_features(combined).iloc[-horizon_hours:][
-            BASE_FEATURE_COLUMNS
-        ]
+        rows, _ = build_origin_features(
+            build_forecast_features(combined)[BASE_FEATURE_COLUMNS],
+            combined[Col.TARGET],
+            [len(history)],
+            horizon_hours,
+        )
+        features = rows[SERVING_FEATURE_COLUMNS]
         raw = np.column_stack(
             [
                 self.bundle.p10.predict(features),

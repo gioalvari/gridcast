@@ -349,7 +349,8 @@ uv run gridcast model package --version 1.0.0 --output-dir artifacts/models/1.0.
 
 Requests may use any UTC offset; calendar features always use the model's timezone.
 Intervals are calibrated on the last 52 weeks, and the manifest reports coverage only
-on blocks that follow their calibration data. Bundles in format 1 must be repackaged.
+on blocks that follow their calibration data. Forecasts also use
+the load observed just before the origin. Bundles in formats 1 and 2 must be repackaged.
 
 Design decisions, the team serving standard, the production-readiness review,
 the runbook and the threat model are in [docs/serving](docs/serving/README.md).
