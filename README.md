@@ -52,6 +52,10 @@ information into model evaluation. GridCast uses strict chronological
 walk-forward validation, explicit daily and weekly baselines, a historical
 holdout, and validation-only conformal calibration.
 
+A separate [frozen one-shot protocol](FROZEN_EVALUATION.md) reserves a recent
+PJM East period before data access or model execution. It remains in `draft`
+until an authorized Data Miner snapshot and redacted raw manifest are hashed.
+
 ## Quick start
 
 Requirements: Python 3.11+ and
@@ -63,6 +67,7 @@ make full
 make demo
 make comparison  # after benchmark and both optional TimesFM runs
 make benchmark-extended  # after `make install-extended`
+make one-shot-status
 ```
 
 The demo writes the following reproducible artifacts to `artifacts/demo/`:

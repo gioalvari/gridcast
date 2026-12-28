@@ -150,6 +150,26 @@ def test_benchmark_command_forwards_extended_models(
     assert captured["called"] is True
 
 
+def test_one_shot_status_is_non_executing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "gridcast.cli.run_pjme_benchmark",
+        lambda *_: pytest.fail("status must not execute models"),
+    )
+
+    exit_status = main(
+        [
+            "one-shot",
+            "status",
+            "--protocol",
+            "protocols/pjme-2025-06-v1.json",
+        ]
+    )
+
+    assert exit_status == 0
+
+
 def test_probabilistic_command_writes_calibrated_metrics(tmp_path: Path) -> None:
     input_path = tmp_path / "load.parquet"
     weather_path = tmp_path / "weather.parquet"

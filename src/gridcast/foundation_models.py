@@ -49,6 +49,9 @@ TIMESFM_2P5 = FoundationModelIdentity(
     model_revision="1d952420fba87f3c6dee4f240de0f1a0fbc790e3",
     weights_license="Apache-2.0",
     package_version="2.0.2",
+    checkpoint_sha256=(
+        "2f776efe6245e42b24bc4153ffdf61810140210e4bd3b01fb21f7aa779ab6ce8"
+    ),
 )
 
 TIMESFM_3 = FoundationModelIdentity(

@@ -787,7 +787,7 @@ async def test_foundation_endpoint_returns_optional_result(
                     "torch": "2.13.0",
                     "timesfm": "2.0.2",
                     "device": "cpu",
-                    "checkpoint_sha256": "a" * 64,
+                    "checkpoint_sha256": TIMESFM_2P5.checkpoint_sha256,
                     "dependency_lock_sha256": "b" * 64,
                     "installed_packages": {"timesfm": "2.0.2"},
                 },

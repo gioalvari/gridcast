@@ -1,0 +1,192 @@
+{
+  "$schema": "../schemas/frozen-evaluation-protocol-v1.schema.json",
+  "schema_version": 1,
+  "protocol_id": "pjme-2025-06-v1",
+  "status": "draft",
+  "dataset": {
+    "path": "data/frozen/pjme_utc_20200226_20260601.parquet",
+    "raw_manifest_path": "data/frozen/pjme_20200226_20260601_raw_manifest.json",
+    "source": "PJM Data Miner hrl_load_estimated snapshot",
+    "area": "PJME",
+    "license_scope": "internal-use-only",
+    "timezone": "UTC",
+    "frequency": "1h",
+    "start_inclusive": "2020-02-26T04:00:00Z",
+    "end_exclusive": "2026-06-01T04:00:00Z",
+    "rows": null,
+    "columns": ["dte_reference_date", "load_mw"],
+    "file_sha256": null,
+    "dataframe_sha256": null,
+    "raw_manifest_sha256": null,
+    "retrieved_at_utc": null
+  },
+  "splits": {
+    "horizon_hours": 168,
+    "validation": {
+      "start_inclusive": "2025-03-10T04:00:00Z",
+      "end_exclusive": "2025-06-02T04:00:00Z",
+      "folds": 12
+    },
+    "evaluation": {
+      "start_inclusive": "2025-06-02T04:00:00Z",
+      "end_exclusive": "2026-06-01T04:00:00Z",
+      "folds": 52
+    },
+    "max_train_hours": 43800
+  },
+  "features": {
+    "set": "base_features_v1",
+    "target_delay_hours": 168,
+    "calendar_timezone": "UTC",
+    "columns": [
+      "hour_sin",
+      "hour_cos",
+      "week_sin",
+      "week_cos",
+      "year_sin",
+      "year_cos",
+      "lag_168h",
+      "lag_336h",
+      "mean_24h_at_lag_168h",
+      "mean_168h_at_lag_168h",
+      "std_168h_at_lag_168h"
+    ]
+  },
+  "models": {
+    "daily_naive": {
+      "model_name": "seasonal_naive_24h",
+      "seasonal_period": 24
+    },
+    "tabular_candidates": [
+      {
+        "model_name": "lightgbm",
+        "package": "lightgbm",
+        "package_version": "4.7.0",
+        "parameters": {
+          "objective": "regression_l1",
+          "n_estimators": 300,
+          "learning_rate": 0.05,
+          "num_leaves": 31,
+          "min_child_samples": 48,
+          "subsample": 0.9,
+          "subsample_freq": 0,
+          "colsample_bytree": 0.9,
+          "reg_lambda": 0.1,
+          "random_state": 42,
+          "n_jobs": -1,
+          "verbosity": -1
+        }
+      },
+      {
+        "model_name": "catboost",
+        "package": "catboost",
+        "package_version": "1.2.10",
+        "parameters": {
+          "loss_function": "MAE",
+          "iterations": 300,
+          "learning_rate": 0.05,
+          "depth": 8,
+          "l2_leaf_reg": 3.0,
+          "random_seed": 42,
+          "thread_count": -1,
+          "verbose": false,
+          "allow_writing_files": false
+        }
+      }
+    ],
+    "selection_policy": {
+      "model_name": "tabular_validation_selected_v1",
+      "criterion": "mean_validation_fold_mae",
+      "tie_break": "model_name_ascending",
+      "selection_split": "validation"
+    },
+    "foundation_models": [
+      {
+        "model_name": "timesfm_2_5_200m_zero_shot",
+        "model_id": "google/timesfm-2.5-200m-pytorch",
+        "model_revision": "1d952420fba87f3c6dee4f240de0f1a0fbc790e3",
+        "package_version": "2.0.2",
+        "weights_license": "Apache-2.0",
+        "license_scope": "permissive",
+        "context_length": 1024,
+        "checkpoint_sha256": "2f776efe6245e42b24bc4153ffdf61810140210e4bd3b01fb21f7aa779ab6ce8",
+        "config_sha256": null,
+        "dependency_lock_sha256": "93dd242c1197f9153ac053b3491eb86811cef5bd229a1381bf89693b87895963",
+        "parameters": {
+          "per_core_batch_size": 1,
+          "normalize_inputs": true,
+          "use_continuous_quantile_head": true,
+          "force_flip_invariance": true,
+          "infer_is_positive": true,
+          "fix_quantile_crossing": true,
+          "torch_compile": true
+        }
+      },
+      {
+        "model_name": "timesfm_3_0_zero_shot",
+        "model_id": "google/timesfm-3.0-pytorch",
+        "model_revision": "c71907076f28b1241d1fccc37efd183d0912cd13",
+        "package_version": "3.0.0",
+        "weights_license": "timesfm-non-commercial-license-v1.0",
+        "license_scope": "non-commercial-research",
+        "context_length": 1024,
+        "checkpoint_sha256": "a7592b0a8432baee54483254e5647856911ce69e09d09a9bb65904b2d98f17da",
+        "config_sha256": "ff17bbc07b792c5a904cca265b8468579d736a4fe84981da25eb871b0a125bc6",
+        "dependency_lock_sha256": "0110f11469c7cca400538657bc3bf23a442023ec675be9e80ee89e307cdf207b",
+        "parameters": {
+          "per_core_batch_size": 1,
+          "return_quantiles": true,
+          "use_symmetric_averaging": true,
+          "make_positive": true,
+          "sort_quantiles": true,
+          "use_znorm": false,
+          "padding_mode": "none"
+        }
+      }
+    ]
+  },
+  "metrics": {
+    "primary": "weekly_mae_mw",
+    "descriptive": ["aggregate_mae_mw", "rmse_mw", "mase", "weekly_win_rate"],
+    "mase_seasonal_period": 168,
+    "mase_history": "all_observed_before_origin",
+    "rmse_aggregation": "pooled_hourly",
+    "weekly_win_ties": "half_credit",
+    "foundation_point_output": "model_point_forecast",
+    "unselected_tabular_evaluation": "descriptive_only"
+  },
+  "statistics": {
+    "family_models": [
+      "seasonal_naive_24h",
+      "tabular_validation_selected_v1",
+      "timesfm_2_5_200m_zero_shot",
+      "timesfm_3_0_zero_shot"
+    ],
+    "pairwise_family": "all_pairs",
+    "family_size": 6,
+    "bootstrap_method": "paired_circular_block",
+    "block_length_folds": 4,
+    "replicates": 100000,
+    "seed": 20260903,
+    "confidence_level": 0.95,
+    "multiplicity": "Bonferroni",
+    "sensitivity_block_lengths": [2, 4, 6, 8, 13, 26],
+    "moving_block_sensitivity": 4,
+    "estimand": "mean_weekly_mae_difference",
+    "contrast_orientation": "reference_minus_candidate",
+    "interval_method": "two_sided_percentile",
+    "quantile_method": "linear",
+    "superiority_rule": "bonferroni_adjusted_lower_bound_above_zero"
+  },
+  "execution": {
+    "frozen_git_tag": "one-shot/pjme-2025-06-v1-frozen",
+    "require_clean_worktree": true,
+    "allow_overwrite": false,
+    "score_once": true,
+    "forecast_mode": "weekly_prequential",
+    "targets_revealed_after_each_fold": true,
+    "tabular_refit_each_fold": true,
+    "foundation_context_updates_each_fold": true
+  },
+  "freeze_receipt": null
+}
