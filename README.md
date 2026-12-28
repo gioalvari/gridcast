@@ -57,7 +57,8 @@ PJM East period before data access or model execution. It remains in `draft`
 until an authorized Data Miner snapshot and redacted raw manifest are hashed.
 
 A validation-only study of [forecast-origin features](ORIGIN_FEATURES.md) reduces the
-error of the load-only LightGBM model by 4.7%. It does not change the published results.
+error of the load-only LightGBM model by 4.7%, and by 4.0% on two earlier years with
+rotating start days. It does not change the published results.
 
 ## Quick start
 

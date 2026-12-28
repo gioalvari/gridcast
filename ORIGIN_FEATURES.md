@@ -63,11 +63,42 @@ The difference target lowers the day-one error by about 11% but raises it on the
 days, so the weekly error does not improve. It is not adopted. Using it only for the
 first day is a hypothesis suggested by this table, and needs different data to test.
 
+## Confirmation on earlier years with rotating start days
+
+The third experiment tests the same comparisons on 8 August 2014 to 3 August 2016,
+before the first study year. Origins are 192 hours apart, giving 91 folds, 13 for each
+start weekday. The design and the three comparisons were committed before running it.
+
+```bash
+make origin-confirmation   # about 30 minutes on a laptop
+```
+
+| Model | MAE (MW) | Day 1 MAE (MW) |
+|---|---:|---:|
+| Daily seasonal naive | 3,300 | 2,058 |
+| LightGBM, load only | 2,486 | 2,288 |
+| LightGBM, load only + origin | 2,387 | 1,935 |
+| LightGBM, load only + origin, difference on day 1 | 2,373 | 1,838 |
+| LightGBM, exogenous | 2,456 | 2,296 |
+| LightGBM, exogenous + origin | 2,372 | 1,980 |
+
+| Comparison | Improvement | Adjusted interval (MW) | Fold wins | Conclusion |
+|---|---:|---:|---:|---|
+| Origin features, load only | 99 MW (4.0%) | [10, 193] | 58 / 91 | Supported again |
+| Origin features, exogenous | 84 MW (3.4%) | [-0.1, 168] | 62 / 91 | Uncertain, by a small margin |
+| Difference on day 1 only | 14 MW (0.6%) | [-2, 30] | 50 / 91 | Uncertain; not adopted |
+
+Averaged over start days, the load-only origin model beats the daily naive forecast on
+day one. The naive forecast is still better when day one is a Tuesday, Wednesday,
+Thursday, or Friday, and much worse on Mondays. These weekday splits have 13 folds
+each and are descriptive.
+
 ## Limitations
 
 - The last 12 folds were already used in earlier validation work and in a pilot of
   this idea, so the year is not entirely fresh evidence.
-- Every fold starts on a Friday at the same hour. Day-one results describe Fridays
-  only, and other start days and hours are untested.
-- Both experiments use the same validation year.
+- Folds in the first two experiments start on a Friday. The confirmation rotates the
+  weekday, but the start hour is always 01:00 in the naive local timestamps.
+- The confirmation years precede the first study year, so they show stability on
+  different data, not performance on recent load.
 - The published benchmark and the serving model are unchanged.
