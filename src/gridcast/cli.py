@@ -37,6 +37,12 @@ from gridcast.performance import (
     write_performance_artifacts,
 )
 from gridcast.pjm import ingest_pjme
+from gridcast.pjm_snapshot import (
+    PJMSnapshotClient,
+    api_key_from_environment,
+    check_snapshot_access,
+    download_snapshot,
+)
 from gridcast.probabilistic import (
     ProbabilisticConfig,
     run_probabilistic_benchmark,
@@ -241,6 +247,15 @@ def build_parser() -> argparse.ArgumentParser:
     one_shot_freeze.add_argument("--protocol", type=Path, required=True)
     one_shot_freeze.add_argument("--dataset", type=Path, required=True)
     one_shot_freeze.add_argument("--raw-manifest", type=Path, required=True)
+    one_shot_download = one_shot_subparsers.add_parser(
+        "download", help="download the declared PJM snapshot with your own key"
+    )
+    one_shot_download.add_argument("--protocol", type=Path, required=True)
+    one_shot_download.add_argument(
+        "--check-access",
+        action="store_true",
+        help="check the key and first training year without writing files",
+    )
     performance = subparsers.add_parser(
         "performance", help="benchmark local fit and inference performance"
     )
@@ -571,6 +586,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 frozen.protocol_id,
                 frozen.dataset.rows,
             )
+        elif args.one_shot_command == "download":
+            client = PJMSnapshotClient(api_key_from_environment())
+            if args.check_access:
+                rows = check_snapshot_access(args.protocol, client)
+                LOGGER.info("PJM access works: first year has %d hours", rows)
+            else:
+                rows = download_snapshot(args.protocol, client)
+                LOGGER.info("Stored PJM snapshot with %d hours", rows)
     elif args.command == "performance":
         performance_config = PerformanceConfig(
             horizon=args.horizon,

@@ -76,6 +76,25 @@ Timestamps must be timezone-aware UTC, hourly, unique, and gap-free; targets mus
 be finite and strictly positive. No interpolation, duplicate averaging, or
 missing-target repair is permitted.
 
+## Download command
+
+Set `PJM_API_KEY` in the environment. First check the key and data coverage:
+
+```bash
+uv run gridcast one-shot download \
+  --protocol protocols/pjme-2025-06-v1.json --check-access
+```
+
+This requests only the first year, which is training data, and writes nothing.
+Remove `--check-access` to download the whole snapshot. The command requires a
+committed draft, makes one request per UTC calendar year, waits between requests
+and never replaces existing files. Missing, duplicated or invalid hours stop the
+download; they are reported, not filled. Files are stored only when the complete
+snapshot passes the checks used by `freeze`.
+
+The command does not download the official PJM forecasts. So far it has been
+tested only with simulated responses.
+
 ## Freeze command
 
 Once authorized data and the raw manifest exist:
