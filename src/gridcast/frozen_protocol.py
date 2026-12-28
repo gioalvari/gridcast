@@ -510,7 +510,7 @@ def _validate_request_url(request_url: str, chunk: RawChunk) -> None:
     ):
         raise ValueError("raw request URL fields are invalid")
     for name in ("rowCount", "startRow"):
-        if name in values and not values[name].isdigit():
+        if re.fullmatch(r"[0-9]+", values.get(name, "")) is None:
             raise ValueError(f"raw request URL {name} must be numeric")
     if values.get("download") not in {None, "true"}:
         raise ValueError("raw request URL download must be true")
@@ -571,6 +571,12 @@ def validate_raw_manifest(
         raise ValueError("raw retrieval timestamp must be UTC-aware")
     if manifest.retrieved_at_utc < protocol.dataset.end_exclusive:
         raise ValueError("raw retrieval must not precede the dataset end")
+    if any(
+        value.tzinfo is None or value.utcoffset() != timedelta(0)
+        for chunk in manifest.chunks
+        for value in (chunk.start_inclusive, chunk.end_exclusive)
+    ):
+        raise ValueError("raw chunk timestamps must be UTC-aware")
     ordered = sorted(manifest.chunks, key=lambda chunk: chunk.start_inclusive)
     if ordered[0].start_inclusive != protocol.dataset.start_inclusive:
         raise ValueError("raw manifest does not start at dataset boundary")
@@ -583,11 +589,6 @@ def validate_raw_manifest(
         raise ValueError("raw manifest chunks must be contiguous")
     canonical_frames: list[pd.DataFrame] = []
     for chunk in ordered:
-        if (
-            chunk.start_inclusive.tzinfo is None
-            or chunk.start_inclusive.utcoffset() != timedelta(0)
-        ):
-            raise ValueError("raw chunk timestamps must be UTC-aware")
         if chunk.end_exclusive <= chunk.start_inclusive:
             raise ValueError("raw chunk interval must be positive")
         _validate_request_url(chunk.request_url, chunk)

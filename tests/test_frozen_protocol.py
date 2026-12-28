@@ -2,6 +2,8 @@ import json
 import subprocess
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
 
 import pandas as pd
 import pytest
@@ -10,6 +12,7 @@ from pydantic import ValidationError
 
 from gridcast.columns import Col
 from gridcast.frozen_protocol import (
+    PJM_ENDPOINT,
     FrozenEvaluationProtocol,
     freeze_protocol,
     load_frozen_protocol,
@@ -615,3 +618,170 @@ def test_raw_payload_must_match_pjme_schema(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="non-PJME"):
         validate_raw_manifest(manifest_path, protocol, tmp_path)
+
+
+def _small_snapshot(
+    tmp_path: Path,
+) -> tuple[FrozenEvaluationProtocol, dict[str, Any], list[list[dict[str, object]]]]:
+    """Build a two-chunk, four-hour snapshot for fast provenance checks."""
+    protocol = load_frozen_protocol(TRACKED_PROTOCOL)
+    start = pd.Timestamp("2026-01-01T00:00:00Z")
+    protocol = protocol.model_copy(
+        update={
+            "dataset": protocol.dataset.model_copy(
+                update={
+                    "start_inclusive": start.to_pydatetime(),
+                    "end_exclusive": (start + pd.Timedelta(hours=4)).to_pydatetime(),
+                }
+            )
+        }
+    )
+    (tmp_path / "data" / "frozen").mkdir(parents=True)
+    chunks = []
+    payloads = []
+    for index in range(2):
+        chunk_start = start + pd.Timedelta(hours=2 * index)
+        last_hour = chunk_start + pd.Timedelta(hours=1)
+        query = urlencode(
+            {
+                "load_area": "PJME",
+                "datetime_beginning_utc": (
+                    f"{chunk_start:%m/%d/%Y %H:%M} to {last_hour:%m/%d/%Y %H:%M}"
+                ),
+                "rowCount": 2,
+                "startRow": 1,
+            }
+        )
+        chunks.append(
+            {
+                "path": f"data/frozen/raw-{index}.json",
+                "request_url": f"{PJM_ENDPOINT}?{query}",
+                "start_inclusive": chunk_start.isoformat(),
+                "end_exclusive": (chunk_start + pd.Timedelta(hours=2)).isoformat(),
+                "rows": 2,
+            }
+        )
+        payloads.append(
+            [
+                {
+                    "load_area": "PJME",
+                    "datetime_beginning_utc": timestamp.isoformat(),
+                    "estimated_load_hourly": 20_000.0,
+                }
+                for timestamp in (chunk_start, last_hour)
+            ]
+        )
+    manifest: dict[str, Any] = {
+        "schema_version": 1,
+        "source_endpoint": PJM_ENDPOINT,
+        "area": "PJME",
+        "retrieved_at_utc": "2026-09-07T08:00:00Z",
+        "license_scope": "internal-use-only",
+        "api_key_recorded": False,
+        "total_rows": 4,
+        "chunks": chunks,
+    }
+    return protocol, manifest, payloads
+
+
+def _write_small_snapshot(
+    tmp_path: Path, manifest: dict[str, Any], payloads: list[Any]
+) -> Path:
+    for chunk, payload in zip(manifest["chunks"], payloads, strict=True):
+        raw_path = tmp_path / chunk["path"]
+        raw_path.write_text(json.dumps(payload), encoding="utf-8")
+        chunk["sha256"] = file_sha256(raw_path)
+    path = tmp_path / "data" / "frozen" / "manifest.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def test_multi_chunk_manifest_is_combined_in_time_order(tmp_path: Path) -> None:
+    protocol, manifest, payloads = _small_snapshot(tmp_path)
+    manifest["chunks"].reverse()
+    path = _write_small_snapshot(tmp_path, manifest, payloads[::-1])
+
+    _, data, manifest_bytes = validate_raw_manifest(path, protocol, tmp_path)
+
+    assert len(data) == 4
+    assert data[Col.TIMESTAMP].is_monotonic_increasing
+    assert manifest_bytes == path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ("naive_retrieval", "retrieval timestamp must be UTC-aware"),
+        ("early_retrieval", "must not precede"),
+        ("naive_chunk", "chunk timestamps must be UTC-aware"),
+        ("chunk_gap", "must be contiguous"),
+        ("not_a_list", "JSON list"),
+        ("not_records", "record objects"),
+        ("missing_record", "row count does not match its payload"),
+        ("wrong_rows", "do not match its hourly interval"),
+        ("payload_start", "payload start"),
+        ("payload_end", "payload end"),
+        ("outside_root", "under data/frozen"),
+    ],
+)
+def test_raw_chunks_reject_inconsistent_provenance(
+    tmp_path: Path, mutation: str, message: str
+) -> None:
+    protocol, manifest, original = _small_snapshot(tmp_path)
+    payloads: list[Any] = list(original)
+    second = manifest["chunks"][1]
+    if mutation == "naive_retrieval":
+        manifest["retrieved_at_utc"] = "2026-09-07T08:00:00"
+    elif mutation == "early_retrieval":
+        manifest["retrieved_at_utc"] = "2026-01-01T03:00:00Z"
+    elif mutation == "naive_chunk":
+        second["start_inclusive"] = "2026-01-01T02:00:00"
+    elif mutation == "chunk_gap":
+        second["start_inclusive"] = "2026-01-01T03:00:00Z"
+    elif mutation == "not_a_list":
+        payloads[0] = {"items": payloads[0]}
+    elif mutation == "not_records":
+        payloads[0] = [1, 2]
+    elif mutation == "missing_record":
+        payloads[0] = payloads[0][:1]
+    elif mutation == "wrong_rows":
+        payloads[0] = payloads[0][:1]
+        manifest["chunks"][0]["rows"] = 1
+    elif mutation == "payload_start":
+        payloads[0][0]["datetime_beginning_utc"] = "2025-12-31T23:00:00Z"
+    elif mutation == "payload_end":
+        payloads[0][1]["datetime_beginning_utc"] = "2026-01-01T02:00:00Z"
+    else:
+        second["path"] = "raw-outside.json"
+    path = _write_small_snapshot(tmp_path, manifest, payloads)
+
+    with pytest.raises(ValueError, match=message):
+        validate_raw_manifest(path, protocol, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("load_area=PJME", "load_area=OTHER", "load_area=PJME"),
+        ("&startRow=1", "&startRow=1&startRow=1", "duplicate parameters"),
+        ("&startRow=1", "&startRow=1#fragment", "official PJM endpoint"),
+        ("&startRow=1", "&startRow=1&sort=load_area", "sort must use"),
+        ("&startRow=1", "&startRow=1&order=desc", "must be ascending"),
+        ("&startRow=1", "&startRow=1&download=false", "download must be true"),
+        ("&startRow=1", "", "startRow must be numeric"),
+        ("rowCount=2", "rowCount=many", "rowCount must be numeric"),
+        ("&rowCount=2", "", "rowCount must be numeric"),
+        ("datetime_beginning_utc=", "datetime_beginning_utc=x", "filter is invalid"),
+    ],
+)
+def test_request_url_rejects_unsafe_queries(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    protocol, manifest, payloads = _small_snapshot(tmp_path)
+    chunk = manifest["chunks"][0]
+    assert old in chunk["request_url"]
+    chunk["request_url"] = chunk["request_url"].replace(old, new)
+    path = _write_small_snapshot(tmp_path, manifest, payloads)
+
+    with pytest.raises(ValueError, match=message):
+        validate_raw_manifest(path, protocol, tmp_path)
