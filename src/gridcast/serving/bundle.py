@@ -18,6 +18,12 @@ from gridcast.columns import Col
 from gridcast.features import BASE_FEATURE_COLUMNS, build_forecast_features
 from gridcast.metrics import interval_coverage, mean_absolute_error
 from gridcast.models import LightGBMLoadForecaster, LightGBMQuantileForecaster
+from gridcast.origin_features import (
+    ORIGIN_FEATURE_COLUMNS,
+    ORIGIN_WARMUP_HOURS,
+    build_origin_features,
+    training_origins,
+)
 from gridcast.pjm import validate_hourly_load
 from gridcast.probabilistic import (
     LOWER_QUANTILE,
@@ -27,13 +33,18 @@ from gridcast.probabilistic import (
 )
 from gridcast.provenance import dataframe_sha256, file_sha256
 
-# Format 2 records the calendar timezone and out-of-sample interval coverage.
-BUNDLE_FORMAT_VERSION = 2
-MIN_HISTORY_HOURS = 336
+# Format 3 adds features read at the forecast origin.
+BUNDLE_FORMAT_VERSION = 3
+SERVING_FEATURE_COLUMNS = [*BASE_FEATURE_COLUMNS, *ORIGIN_FEATURE_COLUMNS]
+MIN_HISTORY_HOURS = ORIGIN_WARMUP_HOURS
 MAX_HORIZON_HOURS = 168
 MODEL_FILENAMES = ("point.txt", "p10.txt", "p50.txt", "p90.txt")
 DEFAULT_CALIBRATION_HOURS = 24 * 7 * 52
-MAX_REFIT_HOURS = 24 * 7 * 4
+# Clients can request a forecast at any hour. Both steps share no factor with 168, so
+# origins rotate through every hour of the week.
+TRAINING_ORIGIN_STEP_HOURS = 47
+CALIBRATION_ORIGIN_STEP_HOURS = 173
+MAX_REFIT_HOURS = 4 * CALIBRATION_ORIGIN_STEP_HOURS
 CALIBRATION_BLOCKS = 4
 
 
@@ -161,8 +172,8 @@ class ModelManifest(BaseModel):
             raise ValueError(f"unsupported bundle format {self.bundle_format}")
         if self.model_name != "gridcast-load":
             raise ValueError("model_name must be gridcast-load")
-        if self.feature_columns != BASE_FEATURE_COLUMNS:
-            raise ValueError("feature_columns must equal BASE_FEATURE_COLUMNS")
+        if self.feature_columns != SERVING_FEATURE_COLUMNS:
+            raise ValueError("feature_columns must equal SERVING_FEATURE_COLUMNS")
         if self.quantiles != [LOWER_QUANTILE, MEDIAN_QUANTILE, UPPER_QUANTILE]:
             raise ValueError("quantiles must equal [0.1, 0.5, 0.9]")
         if set(self.files) != set(MODEL_FILENAMES):
@@ -214,6 +225,19 @@ def _resolve_calendar(
     return data.assign(**{Col.TIMESTAMP: timestamps.dt.tz_convert(zone)}), timezone
 
 
+def _training_rows(
+    features: pd.DataFrame, target: pd.Series, end: int
+) -> tuple[pd.DataFrame, pd.Series]:
+    """Return rows from past origins whose whole horizon ends before ``end``."""
+    rows, positions = build_origin_features(
+        features,
+        target,
+        training_origins(end, end, MAX_HORIZON_HOURS, TRAINING_ORIGIN_STEP_HOURS),
+        MAX_HORIZON_HOURS,
+    )
+    return rows, target.iloc[positions].reset_index(drop=True)
+
+
 def _rolling_calibration_forecasts(
     features: pd.DataFrame,
     target: pd.Series,
@@ -226,10 +250,16 @@ def _rolling_calibration_forecasts(
     first = len(features) - calibration_hours
     for block, start in enumerate(range(first, len(features), refit_hours)):
         end = min(start + refit_hours, len(features))
-        # The first horizon rows of a block are forecast from the block origin; later
-        # rows only read targets delayed by at least one full forecast horizon.
-        train_features, train_target = features.iloc[:start], target.iloc[:start]
-        block_features = features.iloc[start:end]
+        train_features, train_target = _training_rows(features, target, start)
+        # Each origin reads only load observed before it, as in a client request.
+        forecasts = [
+            build_origin_features(
+                features, target, [origin], min(MAX_HORIZON_HOURS, end - origin)
+            )
+            for origin in range(start, end, CALIBRATION_ORIGIN_STEP_HOURS)
+        ]
+        block_features = pd.concat([rows for rows, _ in forecasts], ignore_index=True)
+        positions = np.concatenate([rows for _, rows in forecasts])
         point = LightGBMLoadForecaster(n_estimators=n_estimators).fit(
             train_features, train_target
         )
@@ -248,7 +278,7 @@ def _rolling_calibration_forecasts(
             pd.DataFrame(
                 {
                     "block": block,
-                    "actual": target.iloc[start:end].to_numpy(dtype=np.float64),
+                    "actual": target.iloc[positions].to_numpy(dtype=np.float64),
                     "point": point.predict(block_features),
                     "p10": quantiles[:, 0],
                     "p90": quantiles[:, 2],
@@ -314,9 +344,10 @@ def train_bundle(
     """Train, calibrate, and refit the four models used by the serving runtime.
 
     The trailing calibration period is forecast in consecutive blocks, refitting
-    on earlier rows before each block. The final conformal correction uses every
-    block. Reported coverage uses only corrections learned before each evaluated
-    block. All estimators are then refit on every complete feature row.
+    on earlier rows before each block. Within a block, each origin forecasts up to
+    168 hours from the load observed before it. The final conformal correction uses
+    every block. Reported coverage uses only corrections learned before each evaluated
+    block. All estimators are then refit on origins from the whole history.
 
     Parameters
     ----------
@@ -347,27 +378,26 @@ def train_bundle(
             f"{CALIBRATION_BLOCKS}"
         )
     calendar_data, calendar_timezone = _resolve_calendar(data, timezone)
-    features = build_forecast_features(calendar_data)
-    complete = features.notna().all(axis=1)
-    usable_features = features.loc[complete, BASE_FEATURE_COLUMNS]
-    usable_target = data.loc[complete, Col.TARGET].astype(float)
-    if len(usable_features) <= calibration_hours + 48:
+    features = build_forecast_features(calendar_data)[BASE_FEATURE_COLUMNS]
+    target = data[Col.TARGET].astype(float)
+    if len(data) < ORIGIN_WARMUP_HOURS + MAX_HORIZON_HOURS + calibration_hours:
         raise ValueError("insufficient complete rows for training and calibration")
     refit_hours = min(MAX_REFIT_HOURS, calibration_hours // CALIBRATION_BLOCKS)
     calibration = _rolling_calibration_forecasts(
-        usable_features, usable_target, calibration_hours, refit_hours, n_estimators
+        features, target, calibration_hours, refit_hours, n_estimators
     )
     correction = _correction(calibration)
+    train_features, train_target = _training_rows(features, target, len(data))
     refit_point = LightGBMLoadForecaster(n_estimators=n_estimators).fit(
-        usable_features, usable_target
+        train_features, train_target
     )
     refit_quantiles = [
         LightGBMQuantileForecaster(quantile, n_estimators=n_estimators).fit(
-            usable_features, usable_target
+            train_features, train_target
         )
         for quantile in (LOWER_QUANTILE, MEDIAN_QUANTILE, UPPER_QUANTILE)
     ]
-    lag_values = usable_features["lag_168h"].to_numpy(dtype=float)
+    lag_values = features["lag_168h"].dropna().to_numpy(dtype=float)
     edges = np.quantile(lag_values, np.linspace(0.0, 1.0, 11)).tolist()
     # Quantile ties are common in small synthetic sets; make edges strictly increasing.
     for index in range(1, len(edges)):
@@ -376,7 +406,7 @@ def train_bundle(
     manifest = ModelManifest(
         model_version=model_version,
         created_at=datetime.now(UTC),
-        feature_columns=list(BASE_FEATURE_COLUMNS),
+        feature_columns=list(SERVING_FEATURE_COLUMNS),
         horizon_hours=MAX_HORIZON_HOURS,
         min_history_hours=MIN_HISTORY_HOURS,
         calendar_timezone=calendar_timezone,

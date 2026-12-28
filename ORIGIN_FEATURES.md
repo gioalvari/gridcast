@@ -93,6 +93,25 @@ day one. The naive forecast is still better when day one is a Tuesday, Wednesday
 Thursday, or Friday, and much worse on Mondays. These weekday splits have 13 folds
 each and are descriptive.
 
+## Use in the serving model
+
+The serving bundle (format 3) uses the load-only origin features. It differs from the
+studies in two ways: it trains on the whole history, as the previous bundle did, and
+its training origins rotate through every hour of the week, because clients can ask
+for a forecast at any hour.
+
+| Period | Previous bundle MAE (MW) | New bundle MAE (MW) | Improvement | 95% interval (MW) |
+|---|---:|---:|---:|---:|
+| August 2016 to August 2017 | 2,808 | 2,669 | 139 MW (4.9%) | [-23, 344] |
+| August 2014 to August 2016 | 2,495 | 2,296 | 199 MW (8.0%) | [112, 290] |
+
+Models are refit about every four weeks and compared on the same hours. A first version
+kept the five-year training limit of the studies and was 4.4% worse than the previous
+bundle in 2016-2017. The limit was removed after seeing that year, so 2014-2016 is the
+check of the final choice. These intervals are not adjusted for multiple comparisons.
+In 2016-2017 the out-of-sample coverage of the nominal 80% interval was 77.3%, against
+77.5% before, measured on slightly different hours.
+
 ## Limitations
 
 - The last 12 folds were already used in earlier validation work and in a pilot of
@@ -101,4 +120,4 @@ each and are descriptive.
   weekday, but the start hour is always 01:00 in the naive local timestamps.
 - The confirmation years precede the first study year, so they show stability on
   different data, not performance on recent load.
-- The published benchmark and the serving model are unchanged.
+- The published benchmark is unchanged.

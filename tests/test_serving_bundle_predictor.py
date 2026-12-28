@@ -9,7 +9,12 @@ from pydantic import ValidationError
 
 from gridcast.columns import Col
 from gridcast.data import generate_synthetic_load
+from gridcast.features import BASE_FEATURE_COLUMNS, build_forecast_features
+from gridcast.origin_features import build_origin_features
 from gridcast.serving.bundle import (
+    CALIBRATION_ORIGIN_STEP_HOURS,
+    MIN_HISTORY_HOURS,
+    TRAINING_ORIGIN_STEP_HOURS,
     BundleIntegrityError,
     DriftReference,
     ModelManifest,
@@ -64,7 +69,7 @@ def test_bundle_failure_paths(bundle_directory: Path, tmp_path: Path) -> None:
     invalid = tmp_path / "invalid"
     shutil.copytree(bundle_directory, invalid)
     manifest = json.loads((invalid / "manifest.json").read_text())
-    manifest["bundle_format"] = 1
+    manifest["bundle_format"] = 2
     (invalid / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(BundleIntegrityError, match="unsupported bundle format"):
         load_bundle(invalid)
@@ -187,3 +192,41 @@ def test_reported_coverage_excludes_the_evaluated_block() -> None:
     assert summary.evaluation_hours == 20
     assert summary.calibrated_interval_coverage == 0.5
     assert summary.point_mae_mw == 50.0
+
+
+def test_calibration_and_serving_build_the_same_forecast(tmp_path: Path) -> None:
+    data = generate_synthetic_load(periods=1681)
+    trained = train_bundle(data, "1.0.0", n_estimators=5, calibration_hours=168)
+    bundle = load_bundle(write_bundle(trained, tmp_path / "parity"))
+    origin = 1400
+    base = build_forecast_features(data)[BASE_FEATURE_COLUMNS]
+    offline, _ = build_origin_features(base, data[Col.TARGET], [origin], 168)
+
+    # The minimum history a client may send must reproduce the training features.
+    served = Predictor(bundle).predict(
+        data.iloc[origin - MIN_HISTORY_HOURS : origin].reset_index(drop=True), 168
+    )
+
+    np.testing.assert_allclose(served.point, bundle.point.predict(offline))
+
+
+def test_recent_load_changes_the_forecast(tmp_path: Path) -> None:
+    data = generate_synthetic_load(periods=1681)
+    # Daily level changes persist, so only recent load can explain them.
+    steps = np.random.default_rng(42).normal(0, 0.05, len(data) // 24 + 1)
+    data[Col.TARGET] *= np.exp(np.repeat(np.cumsum(steps), 24)[: len(data)])
+    trained = train_bundle(data, "1.0.0", n_estimators=50, calibration_hours=168)
+    predictor = Predictor(load_bundle(write_bundle(trained, tmp_path / "recent")))
+    history = data.iloc[-336:].reset_index(drop=True)
+    changed = history.copy()
+    changed.loc[changed.index[-24:], Col.TARGET] *= 1.3
+
+    baseline = predictor.predict(history, 24).point
+    updated = predictor.predict(changed, 24).point
+
+    assert not np.allclose(updated, baseline)
+
+
+def test_origin_steps_cover_every_hour_of_the_week() -> None:
+    for step in (TRAINING_ORIGIN_STEP_HOURS, CALIBRATION_ORIGIN_STEP_HOURS):
+        assert len({index * step % 168 for index in range(168)}) == 168
