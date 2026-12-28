@@ -25,6 +25,11 @@ from gridcast.model_comparison import (
     run_model_comparison,
     write_comparison_artifacts,
 )
+from gridcast.origin_study import (
+    OriginStudyConfig,
+    run_origin_study,
+    write_origin_study,
+)
 from gridcast.performance import (
     PerformanceConfig,
     run_performance_benchmark,
@@ -175,6 +180,21 @@ def build_parser() -> argparse.ArgumentParser:
     probabilistic.add_argument("--max-train-hours", type=int, default=24 * 365 * 5)
     probabilistic.add_argument("--n-estimators", type=int, default=300)
     probabilistic.add_argument("--rolling-window-folds", type=int, default=12)
+    origin_study = subparsers.add_parser(
+        "origin-study",
+        help="compare forecast-origin features on a validation year, without holdout",
+    )
+    origin_study.add_argument(
+        "--input", type=Path, default=Path("data/processed/pjme_hourly.parquet")
+    )
+    origin_study.add_argument(
+        "--weather",
+        type=Path,
+        default=Path("data/processed/philadelphia_temperature.parquet"),
+    )
+    origin_study.add_argument(
+        "--output-dir", type=Path, default=Path("artifacts/origin-study")
+    )
     comparison = subparsers.add_parser(
         "comparison", help="compare paired weekly MAE with block bootstrap"
     )
@@ -469,6 +489,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             holdout_metrics["calibrated_coverage"],
             holdout_metrics["hourly_calibrated_coverage"],
             holdout_metrics["rolling_calibrated_coverage"],
+        )
+    elif args.command == "origin-study":
+        study_config = OriginStudyConfig()
+        study_summary = write_origin_study(
+            run_origin_study(
+                pd.read_parquet(args.input),
+                pd.read_parquet(args.weather),
+                study_config,
+            ),
+            study_config,
+            args.output_dir,
+        )
+        LOGGER.info(
+            "Origin study comparisons:\n%s",
+            json.dumps(study_summary["comparisons"], indent=2),
         )
     elif args.command == "comparison":
         comparison_config = ComparisonConfig(
