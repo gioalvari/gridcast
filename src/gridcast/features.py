@@ -100,6 +100,34 @@ def build_forecast_features(data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def build_holiday_features(timestamps: pd.Series) -> pd.DataFrame:
+    """Flag federal holidays and the days around them on the timestamps' own clock.
+
+    Parameters
+    ----------
+    timestamps : pandas.Series
+        Ordered timestamps. Timezone-aware values use their local calendar date.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Holiday indicators aligned with ``timestamps``.
+    """
+    dates = timestamps.dt.tz_localize(None).dt.normalize()
+    day = pd.Timedelta(days=1)
+    holidays = USFederalHolidayCalendar().holidays(
+        start=dates.iloc[0] - day, end=dates.iloc[-1] + day
+    )
+    return pd.DataFrame(
+        {
+            Feature.IS_HOLIDAY: dates.isin(holidays).astype(float),
+            Feature.IS_PRE_HOLIDAY: (dates + day).isin(holidays).astype(float),
+            Feature.IS_POST_HOLIDAY: (dates - day).isin(holidays).astype(float),
+        },
+        index=timestamps.index,
+    )
+
+
 def build_exogenous_features(data: pd.DataFrame, weather: pd.DataFrame) -> pd.DataFrame:
     """Add ex-ante holidays and leakage-safe historical weather features.
 
@@ -137,12 +165,6 @@ def build_exogenous_features(data: pd.DataFrame, weather: pd.DataFrame) -> pd.Da
         raise ValueError(msg)
 
     timestamps = data[Col.TIMESTAMP]
-    normalized_dates = timestamps.dt.normalize()
-    holiday_calendar = USFederalHolidayCalendar()
-    holidays = holiday_calendar.holidays(
-        start=normalized_dates.iloc[0] - pd.Timedelta(days=1),
-        end=normalized_dates.iloc[-1] + pd.Timedelta(days=1),
-    )
     temperature = aligned[Col.TEMPERATURE].astype(float)
     climate_key = pd.MultiIndex.from_arrays(
         [timestamps.dt.month, timestamps.dt.day, timestamps.dt.hour]
@@ -153,13 +175,6 @@ def build_exogenous_features(data: pd.DataFrame, weather: pd.DataFrame) -> pd.Da
 
     exogenous = pd.DataFrame(
         {
-            Feature.IS_HOLIDAY: normalized_dates.isin(holidays).astype(float),
-            Feature.IS_PRE_HOLIDAY: (normalized_dates + pd.Timedelta(days=1))
-            .isin(holidays)
-            .astype(float),
-            Feature.IS_POST_HOLIDAY: (normalized_dates - pd.Timedelta(days=1))
-            .isin(holidays)
-            .astype(float),
             Feature.TEMPERATURE_LAG_168: temperature.shift(24 * 7),
             Feature.TEMPERATURE_LAG_336: temperature.shift(24 * 14),
             Feature.TEMPERATURE_CLIMATOLOGY: climatology,
@@ -168,4 +183,4 @@ def build_exogenous_features(data: pd.DataFrame, weather: pd.DataFrame) -> pd.Da
         },
         index=data.index,
     )
-    return pd.concat([base, exogenous], axis=1)
+    return pd.concat([base, build_holiday_features(timestamps), exogenous], axis=1)

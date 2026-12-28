@@ -16,11 +16,17 @@ from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from gridcast.columns import Col
-from gridcast.features import BASE_FEATURE_COLUMNS
+from gridcast.features import BASE_FEATURE_COLUMNS, HOLIDAY_FEATURE_COLUMNS
 from gridcast.foundation_models import TIMESFM_2P5, TIMESFM_3
 from gridcast.models import resolved_point_model_parameters
+from gridcast.origin_features import ORIGIN_FEATURE_COLUMNS
 from gridcast.provenance import dataframe_sha256
 
+PROTOCOL_FEATURE_COLUMNS = [
+    *BASE_FEATURE_COLUMNS,
+    *HOLIDAY_FEATURE_COLUMNS,
+    *ORIGIN_FEATURE_COLUMNS,
+]
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
 PJM_ENDPOINT = "https://api.pjm.com/api/v1/hrl_load_estimated"
 ALLOWED_QUERY_PARAMETERS = {
@@ -102,15 +108,18 @@ class FrozenSplits(ProtocolModel):
     fold_step_hours: Literal[192]
     validation: FrozenSplit
     evaluation: FrozenSplit
-    max_train_hours: Literal[43800]
+    training_window: Literal["expanding_from_snapshot_start"]
+    min_train_hours: Literal[43800]
 
 
 class FrozenFeatures(ProtocolModel):
     """Leakage-safe feature-set identity."""
 
-    set: Literal["base_features_v1"]
-    target_delay_hours: Literal[168]
-    calendar_timezone: Literal["UTC"]
+    set: Literal["base_holiday_origin_features_v1"]
+    delayed_feature_hours: Literal[168]
+    origin_feature_cutoff: Literal["last_hour_before_origin"]
+    calendar_timezone: Literal["America/New_York"]
+    training_origin_step_hours: Literal[47]
     columns: list[str] = Field(min_length=1)
 
 
@@ -203,6 +212,63 @@ class FrozenStatistics(ProtocolModel):
     superiority_rule: Literal["bonferroni_adjusted_lower_bound_above_zero"]
 
 
+class FrozenIntervals(ProtocolModel):
+    """Descriptive evaluation of 80% prediction intervals."""
+
+    nominal_coverage: float = Field(ge=0.8, le=0.8)
+    lower_quantile: float = Field(ge=0.1, le=0.1)
+    upper_quantile: float = Field(ge=0.9, le=0.9)
+    models: tuple[
+        Literal["lightgbm"],
+        Literal["timesfm_2_5_200m_zero_shot"],
+        Literal["timesfm_3_0_zero_shot"],
+    ]
+    quantile_crossing: Literal["sort_quantiles"]
+    calibration_method: Literal["conformalized_quantile_regression"]
+    calibration_window: Literal["all_completed_folds_before_origin"]
+    calibration_scope: Literal["one_correction_per_model"]
+    reported_variants: tuple[Literal["raw"], Literal["calibrated"]]
+    metrics: tuple[
+        Literal["pooled_coverage"],
+        Literal["mean_width_mw"],
+        Literal["mean_interval_score_mw"],
+        Literal["fold_coverage"],
+    ]
+    breakdowns: tuple[Literal["horizon_day"], Literal["meteorological_season"]]
+    inference: Literal["descriptive_only"]
+
+
+class OfficialAreaCheck(ProtocolModel):
+    """Check that the official forecast area matches the target area."""
+
+    window: Literal["validation"]
+    statistic: Literal["absolute_mean_bias_percent"]
+    maximum: float = Field(ge=2.0, le=2.0)
+    on_failure: Literal["omit_comparison"]
+
+
+class OfficialForecast(ProtocolModel):
+    """Descriptive first-day comparison with the official PJM forecast."""
+
+    source: Literal["PJM Data Miner load_frcstd_hist"]
+    forecast_area: Literal["MIDATL"]
+    issue_time_field: Literal["evaluated_at_utc"]
+    target_time_field: Literal["forecast_hour_beginning_utc"]
+    value_field: Literal["forecast_load_mw"]
+    vintage: Literal["latest_issued_at_or_before_origin"]
+    scored_horizon_hours: Literal[24]
+    missing_hours: Literal["drop_fold_for_all_models"]
+    area_check: OfficialAreaCheck
+    models: tuple[
+        Literal["seasonal_naive_24h"],
+        Literal["tabular_validation_selected_v1"],
+        Literal["timesfm_2_5_200m_zero_shot"],
+        Literal["timesfm_3_0_zero_shot"],
+    ]
+    metric: Literal["first_day_mae_mw"]
+    inference: Literal["descriptive_only"]
+
+
 class FrozenExecution(ProtocolModel):
     """Execution safety settings."""
 
@@ -237,6 +303,8 @@ class FrozenEvaluationProtocol(ProtocolModel):
     models: FrozenModels
     metrics: FrozenMetrics
     statistics: FrozenStatistics
+    intervals: FrozenIntervals
+    official_forecast: OfficialForecast
     execution: FrozenExecution
     freeze_receipt: FreezeReceipt | None = None
 
@@ -260,8 +328,10 @@ class FrozenEvaluationProtocol(ProtocolModel):
             value.minute or value.second or value.microsecond for value in timestamps
         ):
             raise ValueError("all protocol timestamps must align to UTC hours")
-        if list(self.features.columns) != list(BASE_FEATURE_COLUMNS):
-            raise ValueError("frozen feature columns must match BASE_FEATURE_COLUMNS")
+        if list(self.features.columns) != PROTOCOL_FEATURE_COLUMNS:
+            raise ValueError(
+                "frozen feature columns must match PROTOCOL_FEATURE_COLUMNS"
+            )
         if self.statistics.confidence_level != 0.95:
             raise ValueError("frozen confidence level must equal 0.95")
         if (
@@ -279,10 +349,10 @@ class FrozenEvaluationProtocol(ProtocolModel):
         if self.dataset.end_exclusive != self.splits.evaluation.end_exclusive:
             raise ValueError("dataset must end exactly at the evaluation boundary")
         training_start = self.splits.validation.start_inclusive - timedelta(
-            hours=self.splits.max_train_hours
+            hours=self.splits.min_train_hours
         )
         if self.dataset.start_inclusive > training_start:
-            raise ValueError("dataset does not cover the fixed training window")
+            raise ValueError("dataset does not cover the minimum training window")
         hashes = (
             self.dataset.file_sha256,
             self.dataset.dataframe_sha256,

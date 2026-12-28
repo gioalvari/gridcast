@@ -1,9 +1,15 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 from gridcast.columns import Col
 from gridcast.data import generate_synthetic_load
-from gridcast.features import Feature, build_exogenous_features, build_forecast_features
+from gridcast.features import (
+    Feature,
+    build_exogenous_features,
+    build_forecast_features,
+    build_holiday_features,
+)
 
 
 def test_target_features_are_delayed_by_at_least_one_week() -> None:
@@ -52,3 +58,14 @@ def test_exogenous_features_require_complete_weather() -> None:
 
     with pytest.raises(ValueError, match="cover every"):
         build_exogenous_features(data, weather)
+
+
+def test_holidays_follow_the_local_calendar() -> None:
+    # Independence Day in New York runs from 04:00 UTC to 04:00 UTC the next day.
+    instants = pd.Series(pd.date_range("2025-07-03", periods=72, freq="h", tz="UTC"))
+
+    flags = build_holiday_features(instants.dt.tz_convert("America/New_York"))
+
+    holiday = instants[flags["is_federal_holiday"] == 1.0]
+    assert holiday.iloc[0] == pd.Timestamp("2025-07-04 04:00", tz="UTC")
+    assert holiday.iloc[-1] == pd.Timestamp("2025-07-05 03:00", tz="UTC")

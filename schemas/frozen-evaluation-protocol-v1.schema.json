@@ -15,6 +15,8 @@
     "models",
     "metrics",
     "statistics",
+    "intervals",
+    "official_forecast",
     "execution",
     "freeze_receipt"
   ],
@@ -69,39 +71,46 @@
         "fold_step_hours",
         "validation",
         "evaluation",
-        "max_train_hours"
+        "training_window",
+        "min_train_hours"
       ],
       "properties": {
         "horizon_hours": {"const": 168},
         "fold_step_hours": {"const": 192},
-        "max_train_hours": {"const": 43800},
+        "training_window": {"const": "expanding_from_snapshot_start"},
+        "min_train_hours": {"const": 43800},
         "validation": {"$ref": "#/$defs/split"},
         "evaluation": {"$ref": "#/$defs/split"}
       }
     },
     "features": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["set", "target_delay_hours", "calendar_timezone", "columns"],
-      "properties": {
-        "set": {"const": "base_features_v1"},
-        "target_delay_hours": {"const": 168},
-        "calendar_timezone": {"const": "UTC"},
-        "columns": {
-          "const": [
-            "hour_sin",
-            "hour_cos",
-            "week_sin",
-            "week_cos",
-            "year_sin",
-            "year_cos",
-            "lag_168h",
-            "lag_336h",
-            "mean_24h_at_lag_168h",
-            "mean_168h_at_lag_168h",
-            "std_168h_at_lag_168h"
-          ]
-        }
+      "const": {
+        "set": "base_holiday_origin_features_v1",
+        "delayed_feature_hours": 168,
+        "origin_feature_cutoff": "last_hour_before_origin",
+        "calendar_timezone": "America/New_York",
+        "training_origin_step_hours": 47,
+        "columns": [
+          "hour_sin",
+          "hour_cos",
+          "week_sin",
+          "week_cos",
+          "year_sin",
+          "year_cos",
+          "lag_168h",
+          "lag_336h",
+          "mean_24h_at_lag_168h",
+          "mean_168h_at_lag_168h",
+          "std_168h_at_lag_168h",
+          "is_federal_holiday",
+          "is_pre_holiday",
+          "is_post_holiday",
+          "horizon_hour",
+          "same_hour_last_observed_day",
+          "mean_24h_before_origin",
+          "mean_168h_before_origin",
+          "last_day_change_from_previous_week"
+        ]
       }
     },
     "models": {
@@ -265,6 +274,63 @@
         "interval_method": {"const": "two_sided_percentile"},
         "quantile_method": {"const": "linear"},
         "superiority_rule": {"const": "bonferroni_adjusted_lower_bound_above_zero"}
+      }
+    },
+    "intervals": {
+      "const": {
+        "nominal_coverage": 0.8,
+        "lower_quantile": 0.1,
+        "upper_quantile": 0.9,
+        "models": [
+          "lightgbm",
+          "timesfm_2_5_200m_zero_shot",
+          "timesfm_3_0_zero_shot"
+        ],
+        "quantile_crossing": "sort_quantiles",
+        "calibration_method": "conformalized_quantile_regression",
+        "calibration_window": "all_completed_folds_before_origin",
+        "calibration_scope": "one_correction_per_model",
+        "reported_variants": [
+          "raw",
+          "calibrated"
+        ],
+        "metrics": [
+          "pooled_coverage",
+          "mean_width_mw",
+          "mean_interval_score_mw",
+          "fold_coverage"
+        ],
+        "breakdowns": [
+          "horizon_day",
+          "meteorological_season"
+        ],
+        "inference": "descriptive_only"
+      }
+    },
+    "official_forecast": {
+      "const": {
+        "source": "PJM Data Miner load_frcstd_hist",
+        "forecast_area": "MIDATL",
+        "issue_time_field": "evaluated_at_utc",
+        "target_time_field": "forecast_hour_beginning_utc",
+        "value_field": "forecast_load_mw",
+        "vintage": "latest_issued_at_or_before_origin",
+        "scored_horizon_hours": 24,
+        "missing_hours": "drop_fold_for_all_models",
+        "area_check": {
+          "window": "validation",
+          "statistic": "absolute_mean_bias_percent",
+          "maximum": 2.0,
+          "on_failure": "omit_comparison"
+        },
+        "models": [
+          "seasonal_naive_24h",
+          "tabular_validation_selected_v1",
+          "timesfm_2_5_200m_zero_shot",
+          "timesfm_3_0_zero_shot"
+        ],
+        "metric": "first_day_mae_mw",
+        "inference": "descriptive_only"
       }
     },
     "execution": {
