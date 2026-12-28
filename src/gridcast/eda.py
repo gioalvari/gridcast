@@ -1,15 +1,12 @@
 import json
 from pathlib import Path
 
-import matplotlib
 import numpy as np
 import pandas as pd
 
 from gridcast.columns import Col
 from gridcast.pjm import validate_hourly_load
-
-matplotlib.use("Agg")
-from matplotlib import pyplot as plt  # noqa: E402
+from gridcast.plotting import load_pyplot
 
 
 def create_eda_report(data: pd.DataFrame, output_dir: Path) -> dict[str, object]:
@@ -85,6 +82,7 @@ def create_eda_report(data: pd.DataFrame, output_dir: Path) -> dict[str, object]
 
 
 def _plot_history(daily: pd.DataFrame, output_path: Path) -> None:
+    plt = load_pyplot()
     figure, axis = plt.subplots(figsize=(14, 5))
     axis.plot(daily[Col.DATE], daily[Col.TARGET], color="#15616d", linewidth=0.7)
     axis.set(title="PJME daily average electricity load", ylabel="Load (MW)")
@@ -97,6 +95,7 @@ def _plot_history(daily: pd.DataFrame, output_path: Path) -> None:
 def _plot_profiles(
     hourly: pd.DataFrame, weekly: pd.DataFrame, output_path: Path
 ) -> None:
+    plt = load_pyplot()
     figure, axes = plt.subplots(1, 2, figsize=(14, 5))
     mean = hourly["mean"].to_numpy(dtype=float)
     standard_deviation = hourly["std"].to_numpy(dtype=float)

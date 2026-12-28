@@ -4,7 +4,6 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import cast
 
-import matplotlib
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
@@ -33,10 +32,8 @@ from gridcast.models import (
     resolved_point_model_parameters,
 )
 from gridcast.pjm import validate_hourly_load
+from gridcast.plotting import load_pyplot
 from gridcast.provenance import build_experiment_manifest, file_sha256, write_manifest
-
-matplotlib.use("Agg")
-from matplotlib import pyplot as plt  # noqa: E402
 
 WEEKLY_NAIVE = "seasonal_naive_168h"
 BASELINE_PERIODS = {
@@ -750,6 +747,7 @@ def _plot_leaderboard(leaderboard: pd.DataFrame, output_path: Path) -> None:
     holdout = leaderboard.loc[
         leaderboard[Col.SPLIT].eq(HISTORICAL_HOLDOUT_SPLIT)
     ].sort_values("mae")
+    plt = load_pyplot()
     figure, axis = plt.subplots(figsize=(9, 5))
     colors = [
         "#15616d" if str(model).startswith("lightgbm") else "#ff7d00"
@@ -769,6 +767,7 @@ def _plot_latest_holdout_week(forecasts: pd.DataFrame, output_path: Path) -> Non
     latest_fold = int(holdout[Col.FOLD].max())
     latest = holdout.loc[holdout[Col.FOLD].eq(latest_fold)]
     actual = latest.loc[latest[Col.MODEL].eq(WEEKLY_NAIVE)]
+    plt = load_pyplot()
     figure, axis = plt.subplots(figsize=(14, 5))
     axis.plot(
         actual[Col.TIMESTAMP], actual[Col.TARGET], label="actual", color="#001524"
@@ -797,6 +796,7 @@ def _plot_decision_costs(costs: pd.DataFrame, output_path: Path) -> None:
     models = list(costs[Col.MODEL].drop_duplicates())
     positions = np.arange(len(models), dtype=float)
     width = 0.24
+    plt = load_pyplot()
     figure, axis = plt.subplots(figsize=(12, 6))
     for index, scenario in enumerate(scenarios):
         scenario_costs = costs.loc[costs["scenario"].eq(scenario)].set_index(Col.MODEL)[
