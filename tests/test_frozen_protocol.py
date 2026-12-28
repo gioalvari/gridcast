@@ -90,7 +90,7 @@ def _raw_manifest(tmp_path: Path, payload: dict[str, object]) -> Path:
                 "retrieved_at_utc": "2026-09-07T08:00:00Z",
                 "license_scope": "internal-use-only",
                 "api_key_recorded": False,
-                "total_rows": 54_888,
+                "total_rows": 56_232,
                 "chunks": [
                     {
                         "path": "data/frozen/raw.json",
@@ -98,13 +98,13 @@ def _raw_manifest(tmp_path: Path, payload: dict[str, object]) -> Path:
                             "https://api.pjm.com/api/v1/hrl_load_estimated?"
                             "load_area=PJME&fields=datetime_beginning_utc%3B"
                             "load_area%3Bestimated_load_hourly&"
-                            "datetime_beginning_utc=02%2F26%2F2020+04%3A00+to+"
-                            "06%2F01%2F2026+03%3A00&sort=datetime_beginning_utc&"
+                            "datetime_beginning_utc=01%2F29%2F2020+04%3A00+to+"
+                            "06%2F29%2F2026+03%3A00&sort=datetime_beginning_utc&"
                             "order=asc&rowCount=60000&startRow=1"
                         ),
                         "start_inclusive": dataset["start_inclusive"],
                         "end_exclusive": dataset["end_exclusive"],
-                        "rows": 54_888,
+                        "rows": 56_232,
                         "sha256": digest,
                     }
                 ],
@@ -178,7 +178,7 @@ def test_freeze_protocol_records_hashes_atomically(tmp_path: Path) -> None:
 
     assert frozen.status == "frozen"
     assert reloaded == frozen
-    assert frozen.dataset.rows == 54_888
+    assert frozen.dataset.rows == 56_232
     assert frozen.dataset.file_sha256 is not None
     assert frozen.dataset.dataframe_sha256 is not None
     assert frozen.dataset.raw_manifest_sha256 is not None
@@ -248,7 +248,8 @@ def test_frozen_dataset_rejects_contract_violations(
     [
         ("features", "feature columns"),
         ("split_gap", "must be contiguous"),
-        ("duration", "folds times horizon"),
+        ("duration", "folds times fold step"),
+        ("weekday_balance", "same fold count"),
         ("dataset_end", "evaluation boundary"),
         ("training", "training window"),
         ("draft_hash", "draft protocol"),
@@ -266,6 +267,11 @@ def test_protocol_rejects_semantic_mutations(mutation: str, message: str) -> Non
         )
     elif mutation == "duration":
         payload["splits"]["validation"]["folds"] = 11  # type: ignore[index]
+    elif mutation == "weekday_balance":
+        payload["splits"]["validation"]["folds"] = 13  # type: ignore[index]
+        payload["splits"]["validation"]["start_inclusive"] = (  # type: ignore[index]
+            "2025-02-18T04:00:00Z"
+        )
     elif mutation == "dataset_end":
         payload["dataset"]["end_exclusive"] = "2026-05-25T04:00:00Z"  # type: ignore[index]
     elif mutation == "training":
@@ -578,7 +584,7 @@ def test_raw_request_must_match_declared_chunk(
     elif mutation == "start_row":
         url = url.replace("startRow=1", "startRow=2")
     elif mutation == "date_filter":
-        url = url.replace("02%2F26%2F2020", "02%2F27%2F2020")
+        url = url.replace("01%2F29%2F2020", "01%2F30%2F2020")
     else:
         url = url.replace("load_area%3B", "")
     manifest["chunks"][0]["request_url"] = url
@@ -785,3 +791,17 @@ def test_request_url_rejects_unsafe_queries(
 
     with pytest.raises(ValueError, match=message):
         validate_raw_manifest(path, protocol, tmp_path)
+
+
+def test_tracked_protocol_balances_start_weekdays() -> None:
+    splits = load_frozen_protocol(TRACKED_PROTOCOL).splits
+
+    for split in (splits.validation, splits.evaluation):
+        starts = pd.date_range(
+            split.start_inclusive,
+            periods=split.folds,
+            freq=f"{splits.fold_step_hours}h",
+        )
+        counts = starts.dayofweek.value_counts()
+        assert len(counts) == 7 and counts.nunique() == 1
+        assert starts[-1] + pd.Timedelta(hours=192) == split.end_exclusive

@@ -99,6 +99,7 @@ class FrozenSplits(ProtocolModel):
     """Fixed validation and evaluation windows."""
 
     horizon_hours: Literal[168]
+    fold_step_hours: Literal[192]
     validation: FrozenSplit
     evaluation: FrozenSplit
     max_train_hours: Literal[43800]
@@ -270,9 +271,11 @@ class FrozenEvaluationProtocol(ProtocolModel):
             raise ValueError("validation and evaluation windows must be contiguous")
         for split in (self.splits.validation, self.splits.evaluation):
             if split.end_exclusive - split.start_inclusive != timedelta(
-                hours=split.folds * self.splits.horizon_hours
+                hours=split.folds * self.splits.fold_step_hours
             ):
-                raise ValueError("split duration must equal folds times horizon")
+                raise ValueError("split duration must equal folds times fold step")
+            if split.folds % 7 != 0:
+                raise ValueError("each start weekday must have the same fold count")
         if self.dataset.end_exclusive != self.splits.evaluation.end_exclusive:
             raise ValueError("dataset must end exactly at the evaluation boundary")
         training_start = self.splits.validation.start_inclusive - timedelta(
