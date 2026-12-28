@@ -3,6 +3,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -366,3 +367,30 @@ def test_admission_bypasses_health_and_releases_slots_on_all_outcomes() -> None:
             )
         )
     assert controller.admitted == 0
+
+
+def test_history_with_daylight_saving_offsets_is_accepted(
+    bundle_directory: Path,
+) -> None:
+    instants = pd.date_range("2025-03-01", periods=336, freq="h", tz="UTC")
+    local = instants.tz_convert("America/New_York")
+    app = app_for(bundle_directory)
+
+    with TestClient(app) as client:
+        responses = [
+            client.post(
+                "/v2/forecasts",
+                json={
+                    "history": [
+                        {"timestamp": value.isoformat(), "load_mw": 20_000.0 + index}
+                        for index, value in enumerate(clock)
+                    ],
+                    "horizon_hours": 24,
+                },
+            )
+            for clock in (instants, local)
+        ]
+
+    assert len({value.utcoffset() for value in local}) == 2
+    assert [response.status_code for response in responses] == [200, 200]
+    assert responses[0].json()["forecasts"] == responses[1].json()["forecasts"]

@@ -4,7 +4,8 @@ import json
 import platform
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import lightgbm
 import numpy as np
@@ -26,10 +27,14 @@ from gridcast.probabilistic import (
 )
 from gridcast.provenance import dataframe_sha256, file_sha256
 
-BUNDLE_FORMAT_VERSION = 1
+# Format 2 records the calendar timezone and out-of-sample interval coverage.
+BUNDLE_FORMAT_VERSION = 2
 MIN_HISTORY_HOURS = 336
 MAX_HORIZON_HOURS = 168
 MODEL_FILENAMES = ("point.txt", "p10.txt", "p50.txt", "p90.txt")
+DEFAULT_CALIBRATION_HOURS = 24 * 7 * 52
+MAX_REFIT_HOURS = 24 * 7 * 4
+CALIBRATION_BLOCKS = 4
 
 
 class BundleIntegrityError(ValueError):
@@ -47,10 +52,16 @@ class TrainingManifest(BaseModel):
 
 
 class ValidationManifest(BaseModel):
-    """Holdout calibration diagnostics captured at package time."""
+    """Out-of-sample diagnostics captured at package time.
+
+    ``calibrated_interval_coverage`` is measured on the last ``evaluation_hours``.
+    Each evaluated block uses a correction learned only from earlier blocks.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     calibration_hours: int = Field(gt=0)
+    evaluation_hours: int = Field(gt=0)
+    refit_hours: int = Field(gt=0)
     point_mae_mw: float = Field(ge=0)
     raw_interval_coverage: float = Field(ge=0, le=1)
     calibrated_interval_coverage: float = Field(ge=0, le=1)
@@ -118,6 +129,7 @@ class ModelManifest(BaseModel):
     feature_columns: list[str]
     horizon_hours: int = Field(ge=1, le=MAX_HORIZON_HOURS)
     min_history_hours: int = Field(ge=MIN_HISTORY_HOURS)
+    calendar_timezone: str
     quantiles: list[float]
     conformal_correction_mw: float = Field(ge=0)
     training: TrainingManifest
@@ -133,6 +145,13 @@ class ModelManifest(BaseModel):
         """Reject naive creation times."""
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("created_at must be timezone-aware")
+        return value
+
+    @field_validator("calendar_timezone")
+    @classmethod
+    def validate_calendar_timezone(cls, value: str) -> str:
+        """Require a timezone available on this host."""
+        _load_timezone(value)
         return value
 
     @model_validator(mode="after")
@@ -170,19 +189,134 @@ class LoadedBundle(TrainedBundle):
     directory: Path
 
 
+def _load_timezone(name: str) -> ZoneInfo:
+    """Return one IANA timezone or raise a clear validation error."""
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as error:
+        raise ValueError(f"unknown timezone: {name}") from error
+
+
+def _resolve_calendar(
+    data: pd.DataFrame, timezone: str | None
+) -> tuple[pd.DataFrame, str]:
+    """Return data on its calendar clock together with the timezone name."""
+    timestamps = data[Col.TIMESTAMP]
+    if timezone is None:
+        if timestamps.dt.tz is None:
+            raise ValueError(
+                "timezone is required when training timestamps have no timezone"
+            )
+        timezone = str(timestamps.dt.tz)
+    zone = _load_timezone(timezone)
+    if timestamps.dt.tz is None:
+        return data, timezone
+    return data.assign(**{Col.TIMESTAMP: timestamps.dt.tz_convert(zone)}), timezone
+
+
+def _rolling_calibration_forecasts(
+    features: pd.DataFrame,
+    target: pd.Series,
+    calibration_hours: int,
+    refit_hours: int,
+    n_estimators: int,
+) -> pd.DataFrame:
+    """Forecast consecutive blocks with models fitted only on earlier rows."""
+    frames = []
+    first = len(features) - calibration_hours
+    for block, start in enumerate(range(first, len(features), refit_hours)):
+        end = min(start + refit_hours, len(features))
+        # The first horizon rows of a block are forecast from the block origin; later
+        # rows only read targets delayed by at least one full forecast horizon.
+        train_features, train_target = features.iloc[:start], target.iloc[:start]
+        block_features = features.iloc[start:end]
+        point = LightGBMLoadForecaster(n_estimators=n_estimators).fit(
+            train_features, train_target
+        )
+        quantiles = np.sort(
+            np.column_stack(
+                [
+                    LightGBMQuantileForecaster(quantile, n_estimators=n_estimators)
+                    .fit(train_features, train_target)
+                    .predict(block_features)
+                    for quantile in (LOWER_QUANTILE, MEDIAN_QUANTILE, UPPER_QUANTILE)
+                ]
+            ),
+            axis=1,
+        )
+        frames.append(
+            pd.DataFrame(
+                {
+                    "block": block,
+                    "actual": target.iloc[start:end].to_numpy(dtype=np.float64),
+                    "point": point.predict(block_features),
+                    "p10": quantiles[:, 0],
+                    "p90": quantiles[:, 2],
+                }
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def _correction(forecasts: pd.DataFrame) -> float:
+    return conformal_correction(
+        forecasts["actual"].to_numpy(dtype=np.float64),
+        forecasts["p10"].to_numpy(dtype=np.float64),
+        forecasts["p90"].to_numpy(dtype=np.float64),
+    )
+
+
+def _validation_summary(
+    forecasts: pd.DataFrame, calibration_hours: int, refit_hours: int
+) -> ValidationManifest:
+    """Score the second half of the blocks with corrections from earlier blocks."""
+    blocks = int(forecasts["block"].max()) + 1
+    evaluated = []
+    for block in range(blocks // 2, blocks):
+        correction = _correction(forecasts.loc[forecasts["block"] < block])
+        current = forecasts.loc[forecasts["block"] == block]
+        evaluated.append(
+            current.assign(
+                lower=current["p10"] - correction, upper=current["p90"] + correction
+            )
+        )
+    scored = pd.concat(evaluated, ignore_index=True)
+    actual = scored["actual"].to_numpy(dtype=np.float64)
+    return ValidationManifest(
+        calibration_hours=calibration_hours,
+        evaluation_hours=len(scored),
+        refit_hours=refit_hours,
+        point_mae_mw=mean_absolute_error(
+            actual, scored["point"].to_numpy(dtype=np.float64)
+        ),
+        raw_interval_coverage=interval_coverage(
+            actual,
+            scored["p10"].to_numpy(dtype=np.float64),
+            scored["p90"].to_numpy(dtype=np.float64),
+        ),
+        calibrated_interval_coverage=interval_coverage(
+            actual,
+            scored["lower"].to_numpy(dtype=np.float64),
+            scored["upper"].to_numpy(dtype=np.float64),
+        ),
+    )
+
+
 def train_bundle(
     data: pd.DataFrame,
     model_version: str,
     *,
+    timezone: str | None = None,
     n_estimators: int = 300,
-    calibration_hours: int = 24 * 7 * 4,
+    calibration_hours: int = DEFAULT_CALIBRATION_HOURS,
     git_commit: str | None = None,
 ) -> TrainedBundle:
     """Train, calibrate, and refit the four models used by the serving runtime.
 
-    Calibration metrics and conformal correction are measured with a chronological
-    trailing holdout. After measurement, all four estimators are refit on every
-    complete feature row so the packaged serving model uses all available data.
+    The trailing calibration period is forecast in consecutive blocks, refitting
+    on earlier rows before each block. The final conformal correction uses every
+    block. Reported coverage uses only corrections learned before each evaluated
+    block. All estimators are then refit on every complete feature row.
 
     Parameters
     ----------
@@ -190,10 +324,14 @@ def train_bundle(
         Canonical regular hourly training data.
     model_version : str
         Semantic version assigned to this immutable model artifact.
+    timezone : str, optional
+        IANA timezone of the calendar features. Required when timestamps have no
+        timezone, in which case they are read as local time in this timezone.
     n_estimators : int, default=300
         LightGBM boosting iterations per model.
-    calibration_hours : int, default=672
-        Trailing observations held out to estimate calibration diagnostics.
+    calibration_hours : int, default=8736
+        Trailing observations used for calibration. The default covers one year,
+        so the correction sees every season.
     git_commit : str, optional
         Source revision recorded in the runtime manifest.
 
@@ -203,39 +341,23 @@ def train_bundle(
         Fitted native boosters and a strict manifest.
     """
     validate_hourly_load(data)
-    if n_estimators < 1 or calibration_hours < 1:
-        raise ValueError("n_estimators and calibration_hours must be positive")
-    features = build_forecast_features(data)
+    if n_estimators < 1 or calibration_hours < CALIBRATION_BLOCKS:
+        raise ValueError(
+            "n_estimators must be positive and calibration_hours at least "
+            f"{CALIBRATION_BLOCKS}"
+        )
+    calendar_data, calendar_timezone = _resolve_calendar(data, timezone)
+    features = build_forecast_features(calendar_data)
     complete = features.notna().all(axis=1)
     usable_features = features.loc[complete, BASE_FEATURE_COLUMNS]
     usable_target = data.loc[complete, Col.TARGET].astype(float)
     if len(usable_features) <= calibration_hours + 48:
         raise ValueError("insufficient complete rows for training and calibration")
-    train_features = usable_features.iloc[:-calibration_hours]
-    train_target = usable_target.iloc[:-calibration_hours]
-    calibration_features = usable_features.iloc[-calibration_hours:]
-    calibration_target = cast(
-        np.ndarray[tuple[Any, ...], np.dtype[np.float64]],
-        usable_target.iloc[-calibration_hours:].to_numpy(dtype=np.float64),
+    refit_hours = min(MAX_REFIT_HOURS, calibration_hours // CALIBRATION_BLOCKS)
+    calibration = _rolling_calibration_forecasts(
+        usable_features, usable_target, calibration_hours, refit_hours, n_estimators
     )
-    point_model = LightGBMLoadForecaster(n_estimators=n_estimators).fit(
-        train_features, train_target
-    )
-    quantile_models = [
-        LightGBMQuantileForecaster(quantile, n_estimators=n_estimators).fit(
-            train_features, train_target
-        )
-        for quantile in (LOWER_QUANTILE, MEDIAN_QUANTILE, UPPER_QUANTILE)
-    ]
-    calibration_quantiles = np.sort(
-        np.column_stack(
-            [model.predict(calibration_features) for model in quantile_models]
-        ),
-        axis=1,
-    )
-    correction = conformal_correction(
-        calibration_target, calibration_quantiles[:, 0], calibration_quantiles[:, 2]
-    )
+    correction = _correction(calibration)
     refit_point = LightGBMLoadForecaster(n_estimators=n_estimators).fit(
         usable_features, usable_target
     )
@@ -257,6 +379,7 @@ def train_bundle(
         feature_columns=list(BASE_FEATURE_COLUMNS),
         horizon_hours=MAX_HORIZON_HOURS,
         min_history_hours=MIN_HISTORY_HOURS,
+        calendar_timezone=calendar_timezone,
         quantiles=[LOWER_QUANTILE, MEDIAN_QUANTILE, UPPER_QUANTILE],
         conformal_correction_mw=correction,
         training=TrainingManifest(
@@ -265,22 +388,7 @@ def train_bundle(
             rows=len(data),
             data_sha256=dataframe_sha256(data),
         ),
-        validation=ValidationManifest(
-            calibration_hours=calibration_hours,
-            point_mae_mw=mean_absolute_error(
-                calibration_target, point_model.predict(calibration_features)
-            ),
-            raw_interval_coverage=interval_coverage(
-                calibration_target,
-                calibration_quantiles[:, 0],
-                calibration_quantiles[:, 2],
-            ),
-            calibrated_interval_coverage=interval_coverage(
-                calibration_target,
-                calibration_quantiles[:, 0] - correction,
-                calibration_quantiles[:, 2] + correction,
-            ),
-        ),
+        validation=_validation_summary(calibration, calibration_hours, refit_hours),
         fallback=FallbackManifest(seasonal_period=168),
         drift_reference=DriftReference(
             feature="lag_168h",
