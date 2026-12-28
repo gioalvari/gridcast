@@ -15,6 +15,7 @@ from gridcast.origin_features import (
 )
 from gridcast.origin_study import (
     ABSOLUTE_ERROR,
+    CONFIRMATION_CONFIG,
     DAILY_NAIVE,
     DELAYED_EXOGENOUS,
     DELAYED_LOAD,
@@ -136,3 +137,32 @@ def test_origin_study_excludes_the_holdout(tmp_path: Path) -> None:
         run_origin_study(data.iloc[:9_000], weather, config)
     with pytest.raises(ValueError, match="positive"):
         OriginStudyConfig(validation_folds=0)
+
+
+def test_confirmation_folds_rotate_the_start_weekday(tmp_path: Path) -> None:
+    periods = 24 * 366 + 24 * 7 * 14
+    data = generate_synthetic_load(periods=periods)
+    weather = pd.DataFrame(
+        {Col.TIMESTAMP: data[Col.TIMESTAMP], Col.TEMPERATURE: np.full(periods, 15.0)}
+    )
+    config = OriginStudyConfig(
+        validation_folds=7,
+        holdout_folds=1,
+        fold_step_hours=192,
+        n_estimators=2,
+        replicates=50,
+    )
+
+    forecasts = run_origin_study(data, weather, config)
+    summary = write_origin_study(forecasts, config, tmp_path)
+
+    starts = summary["folds_by_start_weekday"]
+    assert isinstance(starts, dict)
+    assert len(starts) == 7 and set(starts.values()) == {1}
+    assert not forecasts.duplicated([Col.MODEL, Col.TIMESTAMP]).any()
+    assert "comparisons" not in summary
+    comparisons = summary["confirmation_comparisons"]
+    assert isinstance(comparisons, list) and len(comparisons) == 3
+    assert CONFIRMATION_CONFIG.validation_folds % 7 == 0
+    with pytest.raises(ValueError, match="overlap"):
+        OriginStudyConfig(fold_step_hours=24)

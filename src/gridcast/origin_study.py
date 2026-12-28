@@ -39,6 +39,12 @@ DIFFERENCE_COMPARISONS = (
     (DIFFERENCE_LOAD, ORIGIN_LOAD),
     (DIFFERENCE_EXOGENOUS, ORIGIN_EXOGENOUS),
 )
+DIFFERENCE_FIRST_DAY = "lightgbm_origin_difference_first_day"
+# Fixed before running the confirmation period.
+CONFIRMATION_COMPARISONS = (
+    *COMPARISONS,
+    (DIFFERENCE_FIRST_DAY, ORIGIN_LOAD),
+)
 HORIZON_DAY = "horizon_day"
 ABSOLUTE_ERROR = "absolute_error"
 
@@ -53,6 +59,9 @@ class OriginStudyConfig:
         Weekly folds that end where the historical holdout starts.
     holdout_folds : int, default=52
         Trailing weekly folds excluded from the study.
+    fold_step_hours : int, default=168
+        Distance between evaluated origins. A step of 192 hours starts each fold
+        one weekday later than the previous one, without overlapping horizons.
     max_train_hours : int, default=43800
         Most recent history available to each fold.
     origin_step_hours : int, default=48
@@ -70,6 +79,7 @@ class OriginStudyConfig:
 
     validation_folds: int = 52
     holdout_folds: int = 52
+    fold_step_hours: int = WEEK_HOURS
     max_train_hours: int = 24 * 365 * 5
     origin_step_hours: int = 48
     n_estimators: int = 300
@@ -81,6 +91,20 @@ class OriginStudyConfig:
         """Validate the study size."""
         if min(asdict(self).values()) < 1:
             raise ValueError("origin study settings must be positive")
+        if self.fold_step_hours < WEEK_HOURS:
+            raise ValueError("evaluated horizons must not overlap")
+
+    @property
+    def rotates_start_day(self) -> bool:
+        """Return whether folds start on different weekdays."""
+        return self.fold_step_hours % WEEK_HOURS != 0
+
+
+# The two years before the first study: 91 folds, 13 for each start weekday. The
+# excluded weeks are the first study year and the historical holdout.
+CONFIRMATION_CONFIG = OriginStudyConfig(
+    validation_folds=91, holdout_folds=104, fold_step_hours=WEEK_HOURS + DAY_HOURS
+)
 
 
 def run_origin_study(
@@ -95,7 +119,7 @@ def run_origin_study(
     """
     config = config or OriginStudyConfig()
     study_end = len(data) - config.holdout_folds * WEEK_HOURS
-    first = study_end - config.validation_folds * WEEK_HOURS
+    first = study_end - config.validation_folds * config.fold_step_hours
     if first <= EXOGENOUS_WARMUP_HOURS + WEEK_HOURS:
         raise ValueError("insufficient history before the validation folds")
     # Drop the holdout before building features so that it cannot be used.
@@ -107,7 +131,9 @@ def run_origin_study(
     }
     target = data[Col.TARGET].astype(float)
     frames = []
-    for fold, origin in enumerate(range(first, study_end, WEEK_HOURS), start=1):
+    for fold, origin in enumerate(
+        range(first, study_end, config.fold_step_hours), start=1
+    ):
         end = origin + WEEK_HOURS
         train_start = max(0, origin - config.max_train_hours)
         history = cast(
@@ -145,6 +171,13 @@ def run_origin_study(
                 LightGBMLoadForecaster(n_estimators=config.n_estimators)
                 .fit(train_rows, train_target - train_rows[last_day])
                 .predict(forecast_rows)
+            )
+        if config.rotates_start_day:
+            predictions[DIFFERENCE_FIRST_DAY] = np.concatenate(
+                [
+                    predictions[DIFFERENCE_LOAD][:DAY_HOURS],
+                    predictions[ORIGIN_LOAD][DAY_HOURS:],
+                ]
             )
         actual = target.iloc[origin:end].to_numpy(dtype=np.float64)
         for model, prediction in predictions.items():
@@ -206,6 +239,34 @@ def summarize_origin_study(
         config.replicates,
         np.random.Generator(np.random.PCG64(config.seed)),
     )
+    comparisons: dict[str, object]
+    if config.rotates_start_day:
+        starts = forecasts.groupby(Col.FOLD)[Col.TIMESTAMP].min().dt.day_name()
+        first_day = forecasts.loc[forecasts[HORIZON_DAY] == 1]
+        by_start = first_day.pivot_table(
+            index=first_day[Col.FOLD].map(starts),
+            columns=Col.MODEL,
+            values=ABSOLUTE_ERROR,
+        )
+        comparisons = {
+            "folds_by_start_weekday": {
+                str(name): int(count) for name, count in starts.value_counts().items()
+            },
+            "first_day_mae_by_start_weekday_mw": {
+                str(name): {str(model): float(row[model]) for model in by_start.columns}
+                for name, row in by_start.iterrows()
+            },
+            "confirmation_comparisons": _paired_comparisons(
+                weekly, indices, CONFIRMATION_COMPARISONS
+            ),
+        }
+    else:
+        comparisons = {
+            "comparisons": _paired_comparisons(weekly, indices, COMPARISONS),
+            "difference_comparisons": _paired_comparisons(
+                weekly, indices, DIFFERENCE_COMPARISONS
+            ),
+        }
     return {
         "config": asdict(config),
         "folds": len(weekly),
@@ -216,10 +277,7 @@ def summarize_origin_study(
             str(name): [float(value) for value in row]
             for name, row in by_day.iterrows()
         },
-        "comparisons": _paired_comparisons(weekly, indices, COMPARISONS),
-        "difference_comparisons": _paired_comparisons(
-            weekly, indices, DIFFERENCE_COMPARISONS
-        ),
+        **comparisons,
     }
 
 
