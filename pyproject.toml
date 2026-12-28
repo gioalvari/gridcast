@@ -9,6 +9,7 @@ authors = [{ name = "gioalvari", email = "giordano.alvari.work@gmail.com" }]
 dependencies = [
     "fastapi>=0.116",
     "httpx>=0.28",
+    "jsonschema>=4.25",
     "lightgbm>=4.6",
     "numpy>=2.0,<2.5",
     "pandas>=2.2",
@@ -32,6 +33,7 @@ dev = [
     "pytest-cov>=6.0",
     "ruff>=0.11",
     "types-psutil>=7.0",
+    "types-jsonschema>=4.25",
 ]
 extended = [
     "catboost>=1.2.8",
@@ -87,5 +89,5 @@ ignore = ["D100", "D104"]
 convention = "numpy"
 
 [[tool.mypy.overrides]]
-module = ["plotly", "plotly.*", "sklearn", "sklearn.*"]
+module = ["jsonschema", "jsonschema.*", "plotly", "plotly.*", "sklearn", "sklearn.*"]
 ignore_missing_imports = true

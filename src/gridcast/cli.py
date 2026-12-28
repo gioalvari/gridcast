@@ -18,6 +18,7 @@ from gridcast.contracts import ForecastContract
 from gridcast.data import generate_synthetic_load
 from gridcast.eda import create_eda_report
 from gridcast.entsoe import ITALY_BIDDING_ZONE, ingest_entsoe_actual_load
+from gridcast.frozen_protocol import freeze_protocol, protocol_status
 from gridcast.model_comparison import (
     ComparisonConfig,
     load_comparison_inputs,
@@ -200,6 +201,22 @@ def build_parser() -> argparse.ArgumentParser:
     comparison.add_argument("--seed", type=int, default=20_260_903)
     comparison.add_argument("--expected-folds", type=int, default=52)
     comparison.add_argument("--observations-per-fold", type=int, default=168)
+    one_shot = subparsers.add_parser(
+        "one-shot", help="manage a frozen one-shot evaluation protocol"
+    )
+    one_shot_subparsers = one_shot.add_subparsers(
+        dest="one_shot_command", required=True
+    )
+    one_shot_status = one_shot_subparsers.add_parser(
+        "status", help="validate and display protocol status without model execution"
+    )
+    one_shot_status.add_argument("--protocol", type=Path, required=True)
+    one_shot_freeze = one_shot_subparsers.add_parser(
+        "freeze", help="freeze hashes for an authorized local dataset snapshot"
+    )
+    one_shot_freeze.add_argument("--protocol", type=Path, required=True)
+    one_shot_freeze.add_argument("--dataset", type=Path, required=True)
+    one_shot_freeze.add_argument("--raw-manifest", type=Path, required=True)
     performance = subparsers.add_parser(
         "performance", help="benchmark local fit and inference performance"
     )
@@ -494,6 +511,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             len(comparison_result.comparisons),
             args.output_dir.resolve(),
         )
+    elif args.command == "one-shot":
+        if args.one_shot_command == "status":
+            LOGGER.info(
+                "Frozen protocol status:\n%s",
+                json.dumps(protocol_status(args.protocol), indent=2),
+            )
+        elif args.one_shot_command == "freeze":
+            frozen = freeze_protocol(args.protocol, args.dataset, args.raw_manifest)
+            LOGGER.info(
+                "Frozen protocol %s with %d rows",
+                frozen.protocol_id,
+                frozen.dataset.rows,
+            )
     elif args.command == "performance":
         performance_config = PerformanceConfig(
             horizon=args.horizon,
