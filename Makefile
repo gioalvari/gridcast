@@ -67,7 +67,7 @@ timesfm:
 		{ printf '%s\n' 'TimesFM lock supports Apple silicon only.' >&2; exit 1; }
 	CUDA_VISIBLE_DEVICES="" uv run --isolated --locked --python 3.12.12 \
 		--with-requirements scripts/timesfm-requirements.txt \
-		scripts/run_timesfm.py
+		scripts/run_timesfm.py $(ARGS)
 
 timesfm-lock:
 	@test "$$(uname -s)-$$(uname -m)" = "Darwin-arm64" || \
@@ -85,7 +85,7 @@ timesfm3:
 		{ printf '%s\n' 'TimesFM 3 lock supports Apple silicon only.' >&2; exit 1; }
 	CUDA_VISIBLE_DEVICES="" uv run --isolated --locked --python 3.12.12 \
 		--with-requirements scripts/timesfm3-requirements.txt \
-		scripts/run_timesfm3.py
+		scripts/run_timesfm3.py $(ARGS)
 
 timesfm3-lock:
 	@test "$$(uname -s)-$$(uname -m)" = "Darwin-arm64" || \

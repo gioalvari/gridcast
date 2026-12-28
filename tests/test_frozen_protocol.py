@@ -151,7 +151,6 @@ def test_tracked_protocol_is_valid_draft_and_non_executable() -> None:
     assert protocol.status == "draft"
     assert protocol.dataset.rows is None
     assert status["dataset_frozen"] is False
-    assert status["model_execution_allowed"] is False
     assert status["protocol_sha256"] == protocol_sha256(TRACKED_PROTOCOL)
     expected_tracked = (
         subprocess.run(

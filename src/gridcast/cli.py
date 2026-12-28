@@ -25,6 +25,13 @@ from gridcast.model_comparison import (
     run_model_comparison,
     write_comparison_artifacts,
 )
+from gridcast.one_shot import (
+    SPLITS,
+    arm_protocol,
+    forecast_tabular,
+    run_state,
+    select_tabular,
+)
 from gridcast.origin_study import (
     CONFIRMATION_CONFIG,
     OriginStudyConfig,
@@ -256,6 +263,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="check the key and first training year without writing files",
     )
+    one_shot_arm = one_shot_subparsers.add_parser(
+        "arm", help="open the single run of a frozen protocol"
+    )
+    one_shot_arm.add_argument("--protocol", type=Path, required=True)
+    one_shot_arm.add_argument(
+        "--confirm-sha256", required=True, help="protocol SHA-256 shown by status"
+    )
+    one_shot_forecast = one_shot_subparsers.add_parser(
+        "forecast", help="store baseline and tabular forecasts without scoring"
+    )
+    one_shot_forecast.add_argument("--protocol", type=Path, required=True)
+    one_shot_forecast.add_argument("--split", choices=SPLITS, required=True)
+    one_shot_select = one_shot_subparsers.add_parser(
+        "select", help="choose the tabular model from validation errors"
+    )
+    one_shot_select.add_argument("--protocol", type=Path, required=True)
     performance = subparsers.add_parser(
         "performance", help="benchmark local fit and inference performance"
     )
@@ -577,7 +600,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.one_shot_command == "status":
             LOGGER.info(
                 "Frozen protocol status:\n%s",
-                json.dumps(protocol_status(args.protocol), indent=2),
+                json.dumps(
+                    protocol_status(args.protocol)
+                    | {"run_state": run_state(args.protocol)},
+                    indent=2,
+                ),
             )
         elif args.one_shot_command == "freeze":
             frozen = freeze_protocol(args.protocol, args.dataset, args.raw_manifest)
@@ -586,6 +613,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 frozen.protocol_id,
                 frozen.dataset.rows,
             )
+        elif args.one_shot_command == "arm":
+            arm_protocol(args.protocol, args.confirm_sha256)
+            LOGGER.info("Protocol armed")
+        elif args.one_shot_command == "forecast":
+            forecast_tabular(args.protocol, args.split)
+            LOGGER.info("Stored %s tabular forecasts", args.split)
+        elif args.one_shot_command == "select":
+            LOGGER.info("Selected tabular model: %s", select_tabular(args.protocol))
         elif args.one_shot_command == "download":
             client = PJMSnapshotClient(api_key_from_environment())
             if args.check_access:
