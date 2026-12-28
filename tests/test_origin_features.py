@@ -18,6 +18,8 @@ from gridcast.origin_study import (
     DAILY_NAIVE,
     DELAYED_EXOGENOUS,
     DELAYED_LOAD,
+    DIFFERENCE_EXOGENOUS,
+    DIFFERENCE_LOAD,
     ORIGIN_EXOGENOUS,
     ORIGIN_LOAD,
     OriginStudyConfig,
@@ -126,6 +128,8 @@ def test_origin_study_excludes_the_holdout(tmp_path: Path) -> None:
         DELAYED_EXOGENOUS,
         ORIGIN_LOAD,
         ORIGIN_EXOGENOUS,
+        DIFFERENCE_LOAD,
+        DIFFERENCE_EXOGENOUS,
     }
     assert (tmp_path / "summary.json").exists()
     with pytest.raises(ValueError, match="insufficient history"):

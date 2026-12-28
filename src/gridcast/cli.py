@@ -503,7 +503,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         LOGGER.info(
             "Origin study comparisons:\n%s",
-            json.dumps(study_summary["comparisons"], indent=2),
+            json.dumps(
+                {
+                    name: study_summary[name]
+                    for name in ("comparisons", "difference_comparisons")
+                },
+                indent=2,
+            ),
         )
     elif args.command == "comparison":
         comparison_config = ComparisonConfig(
