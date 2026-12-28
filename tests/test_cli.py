@@ -10,7 +10,7 @@ from gridcast.cli import main
 from gridcast.columns import HISTORICAL_HOLDOUT_SPLIT, VALIDATION_SPLIT, Col
 from gridcast.data import generate_synthetic_load
 from gridcast.foundation_models import TIMESFM_2P5, TIMESFM_3
-from gridcast.origin_study import OriginStudyConfig
+from gridcast.origin_study import CONFIRMATION_CONFIG, OriginStudyConfig
 
 
 def test_demo_writes_reproducible_artifacts(tmp_path: Path) -> None:
@@ -379,8 +379,15 @@ def test_day_ahead_contract_command() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [([], OriginStudyConfig()), (["--confirmation"], CONFIRMATION_CONFIG)],
+)
 def test_origin_study_command_uses_the_fixed_design(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    arguments: list[str],
+    expected: OriginStudyConfig,
 ) -> None:
     calls: list[object] = []
     monkeypatch.setattr("gridcast.cli.pd.read_parquet", lambda path: path)
@@ -392,5 +399,5 @@ def test_origin_study_command_uses_the_fixed_design(
         lambda *_: dict.fromkeys(("comparisons", "difference_comparisons"), []),
     )
 
-    assert main(["origin-study", "--output-dir", str(tmp_path)]) == 0
-    assert calls[0][2] == OriginStudyConfig()  # type: ignore[index]
+    assert main(["origin-study", *arguments, "--output-dir", str(tmp_path)]) == 0
+    assert calls[0][2] == expected  # type: ignore[index]

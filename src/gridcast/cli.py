@@ -26,6 +26,7 @@ from gridcast.model_comparison import (
     write_comparison_artifacts,
 )
 from gridcast.origin_study import (
+    CONFIRMATION_CONFIG,
     OriginStudyConfig,
     run_origin_study,
     write_origin_study,
@@ -193,8 +194,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("data/processed/philadelphia_temperature.parquet"),
     )
     origin_study.add_argument(
-        "--output-dir", type=Path, default=Path("artifacts/origin-study")
+        "--confirmation",
+        action="store_true",
+        help="use the two earlier years with rotating start weekdays",
     )
+    origin_study.add_argument("--output-dir", type=Path)
     comparison = subparsers.add_parser(
         "comparison", help="compare paired weekly MAE with block bootstrap"
     )
@@ -491,7 +495,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             holdout_metrics["rolling_calibrated_coverage"],
         )
     elif args.command == "origin-study":
-        study_config = OriginStudyConfig()
+        study_config = CONFIRMATION_CONFIG if args.confirmation else OriginStudyConfig()
+        study_name = "origin-confirmation" if args.confirmation else "origin-study"
         study_summary = write_origin_study(
             run_origin_study(
                 pd.read_parquet(args.input),
@@ -499,14 +504,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 study_config,
             ),
             study_config,
-            args.output_dir,
+            args.output_dir or Path("artifacts") / study_name,
         )
         LOGGER.info(
             "Origin study comparisons:\n%s",
             json.dumps(
                 {
                     name: study_summary[name]
-                    for name in ("comparisons", "difference_comparisons")
+                    for name in study_summary
+                    if name.endswith("comparisons")
                 },
                 indent=2,
             ),

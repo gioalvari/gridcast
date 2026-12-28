@@ -1,4 +1,4 @@
-.PHONY: install install-extended check format test demo data weather entsoe day-ahead eda benchmark benchmark-extended probabilistic origin-study comparison one-shot-status timesfm timesfm-lock timesfm3 timesfm3-lock performance dashboard api serve model-package openapi docker-build docker-build-serving stack-up stack-down loadtest-smoke loadtest loadtest-stress rollout rollout-bad-canary chaos full clean
+.PHONY: install install-extended check format test demo data weather entsoe day-ahead eda benchmark benchmark-extended probabilistic origin-study origin-confirmation comparison one-shot-status timesfm timesfm-lock timesfm3 timesfm3-lock performance dashboard api serve model-package openapi docker-build docker-build-serving stack-up stack-down loadtest-smoke loadtest loadtest-stress rollout rollout-bad-canary chaos full clean
 
 install:
 	uv sync --extra dev
@@ -51,6 +51,9 @@ probabilistic:
 
 origin-study:
 	uv run gridcast origin-study
+
+origin-confirmation:
+	uv run gridcast origin-study --confirmation
 
 comparison:
 	uv run gridcast comparison
