@@ -37,7 +37,12 @@ from gridcast.probabilistic import (
     write_probabilistic_artifacts,
 )
 from gridcast.provenance import git_commit
-from gridcast.serving.bundle import load_bundle, train_bundle, write_bundle
+from gridcast.serving.bundle import (
+    DEFAULT_CALIBRATION_HOURS,
+    load_bundle,
+    train_bundle,
+    write_bundle,
+)
 from gridcast.serving.registry import publish_bundle
 from gridcast.serving.rollout import (
     EnvoyTrafficController,
@@ -256,7 +261,15 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--data", type=Path)
     source.add_argument("--synthetic", action="store_true")
     package.add_argument("--n-estimators", type=int, default=300)
-    package.add_argument("--calibration-hours", type=int, default=24 * 7 * 4)
+    package.add_argument(
+        "--calibration-hours",
+        type=int,
+        help="trailing calibration hours (default: 52 weeks, or 4 with --synthetic)",
+    )
+    package.add_argument(
+        "--timezone",
+        help="IANA timezone of the load calendar; required for data without one",
+    )
     verify = model_subparsers.add_parser("verify", help="verify a model bundle")
     verify.add_argument("directory", type=Path)
     publish = model_subparsers.add_parser("publish", help="publish an immutable bundle")
@@ -563,7 +576,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             data,
             args.version,
             n_estimators=args.n_estimators,
-            calibration_hours=args.calibration_hours,
+            timezone=args.timezone,
+            calibration_hours=args.calibration_hours
+            or (24 * 7 * 4 if args.synthetic else DEFAULT_CALIBRATION_HOURS),
             git_commit=git_commit(),
         )
         output = write_bundle(trained, args.output_dir)

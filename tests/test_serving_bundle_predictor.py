@@ -13,6 +13,7 @@ from gridcast.serving.bundle import (
     BundleIntegrityError,
     DriftReference,
     ModelManifest,
+    _validation_summary,
     load_bundle,
     train_bundle,
     write_bundle,
@@ -63,7 +64,7 @@ def test_bundle_failure_paths(bundle_directory: Path, tmp_path: Path) -> None:
     invalid = tmp_path / "invalid"
     shutil.copytree(bundle_directory, invalid)
     manifest = json.loads((invalid / "manifest.json").read_text())
-    manifest["bundle_format"] = 2
+    manifest["bundle_format"] = 1
     (invalid / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(BundleIntegrityError, match="unsupported bundle format"):
         load_bundle(invalid)
@@ -74,6 +75,7 @@ def test_bundle_failure_paths(bundle_directory: Path, tmp_path: Path) -> None:
     for field, value, message in (
         ("model_name", "wrong", "model_name"),
         ("quantiles", [0.1], "quantiles"),
+        ("calendar_timezone", "Mars/Base", "unknown timezone"),
         ("files", {"point.txt": "0" * 64}, "files"),
         ("files", dict.fromkeys(manifest["files"], "bad"), "hashes"),
     ):
@@ -126,3 +128,62 @@ def test_validate_history_raises_dedicated_client_error() -> None:
     history.loc[1, Col.TIMESTAMP] += pd.Timedelta(minutes=30)
     with pytest.raises(InvalidHistoryError, match="regular hourly"):
         validate_history(history, 336)
+
+
+def test_training_requires_a_calendar_for_naive_timestamps() -> None:
+    data = generate_synthetic_load(periods=1681)
+    data[Col.TIMESTAMP] = data[Col.TIMESTAMP].dt.tz_localize(None)
+
+    with pytest.raises(ValueError, match="timezone is required"):
+        train_bundle(data, "1.0.0", n_estimators=1, calibration_hours=168)
+
+
+def test_predictions_do_not_depend_on_the_request_timezone(tmp_path: Path) -> None:
+    data = generate_synthetic_load(periods=1681)
+    local = data.copy()
+    local[Col.TIMESTAMP] = local[Col.TIMESTAMP].dt.tz_localize(None)
+    trained = train_bundle(
+        local,
+        "1.0.0",
+        timezone="Etc/GMT+5",
+        n_estimators=20,
+        calibration_hours=168,
+    )
+    predictor = Predictor(load_bundle(write_bundle(trained, tmp_path / "bundle")))
+    history = local.iloc[-336:].reset_index(drop=True)
+    history[Col.TIMESTAMP] = history[Col.TIMESTAMP].dt.tz_localize("Etc/GMT+5")
+    in_utc = history.assign(
+        **{Col.TIMESTAMP: history[Col.TIMESTAMP].dt.tz_convert("UTC")}
+    )
+
+    from_local = predictor.predict(history, 24)
+    from_utc = predictor.predict(in_utc, 24)
+
+    assert trained.manifest.calendar_timezone == "Etc/GMT+5"
+    np.testing.assert_array_equal(from_local.point, from_utc.point)
+    np.testing.assert_array_equal(from_local.p10, from_utc.p10)
+    assert (from_local.timestamps == from_utc.timestamps).all()
+    assert str(from_utc.timestamps.dt.tz) == "UTC"
+    naive = history.assign(
+        **{Col.TIMESTAMP: history[Col.TIMESTAMP].dt.tz_localize(None)}
+    )
+    with pytest.raises(InvalidHistoryError, match="timezone-aware"):
+        predictor.predict(naive, 24)
+
+
+def test_reported_coverage_excludes_the_evaluated_block() -> None:
+    forecasts = pd.DataFrame(
+        {
+            "block": np.repeat([0, 1, 2, 3], 10),
+            "actual": np.repeat([100.0, 100.0, 100.0, 200.0], 10),
+            "point": 100.0,
+            "p10": 90.0,
+            "p90": 110.0,
+        }
+    )
+
+    summary = _validation_summary(forecasts, 40, 10)
+
+    assert summary.evaluation_hours == 20
+    assert summary.calibrated_interval_coverage == 0.5
+    assert summary.point_mae_mw == 50.0

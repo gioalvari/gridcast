@@ -98,7 +98,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           if git show "origin/${{ github.base_ref }}:docs/serving/openapi.json" > /tmp/base-openapi.json 2>/dev/null; then
-            docker run --rm -v /tmp/base-openapi.json:/base-openapi.json:ro -v "$PWD:/work:ro" -w /work tufin/oasdiff:1.11.1 breaking /base-openapi.json docs/serving/openapi.json --fail-on ERR
+            docker run --rm -v /tmp/base-openapi.json:/base-openapi.json:ro -v "$PWD:/work:ro" -w /work tufin/oasdiff:v1.46.0 breaking /base-openapi.json docs/serving/openapi.json --fail-on ERR
           else
             echo "No OpenAPI snapshot on base branch; skipping comparison."
           fi
@@ -189,7 +189,10 @@ jobs:
           python-version: "3.11"
           enable-cache: true
       - run: uv export --frozen --no-dev --extra serving --no-emit-project --output-file /tmp/requirements-serving.txt
-      - run: uvx --from pip-audit==2.8.0 pip-audit --requirement /tmp/requirements-serving.txt
+      # GHSA-fhjh-xqqj-cjf5 (LightGBM) has no fixed release. It needs SHAP prediction
+      # on a crafted model; serving never computes SHAP and verifies bundle hashes.
+      # Remove the exception once a fixed LightGBM version is available.
+      - run: uvx --from pip-audit==2.8.0 pip-audit --requirement /tmp/requirements-serving.txt --ignore-vuln GHSA-fhjh-xqqj-cjf5
 
   workflow-lint:
     runs-on: ubuntu-latest
