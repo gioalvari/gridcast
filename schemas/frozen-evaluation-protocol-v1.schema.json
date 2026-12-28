@@ -64,9 +64,16 @@
     "splits": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["horizon_hours", "validation", "evaluation", "max_train_hours"],
+      "required": [
+        "horizon_hours",
+        "fold_step_hours",
+        "validation",
+        "evaluation",
+        "max_train_hours"
+      ],
       "properties": {
         "horizon_hours": {"const": 168},
+        "fold_step_hours": {"const": 192},
         "max_train_hours": {"const": 43800},
         "validation": {"$ref": "#/$defs/split"},
         "evaluation": {"$ref": "#/$defs/split"}
@@ -303,7 +310,7 @@
       "properties": {
         "start_inclusive": {"type": "string", "format": "date-time"},
         "end_exclusive": {"type": "string", "format": "date-time"},
-        "folds": {"type": "integer", "minimum": 1}
+        "folds": {"type": "integer", "minimum": 7, "multipleOf": 7}
       }
     }
   }

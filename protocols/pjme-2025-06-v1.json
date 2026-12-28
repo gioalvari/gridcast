@@ -4,15 +4,15 @@
   "protocol_id": "pjme-2025-06-v1",
   "status": "draft",
   "dataset": {
-    "path": "data/frozen/pjme_utc_20200226_20260601.parquet",
-    "raw_manifest_path": "data/frozen/pjme_20200226_20260601_raw_manifest.json",
+    "path": "data/frozen/pjme_utc_20200129_20260629.parquet",
+    "raw_manifest_path": "data/frozen/pjme_20200129_20260629_raw_manifest.json",
     "source": "PJM Data Miner hrl_load_estimated snapshot",
     "area": "PJME",
     "license_scope": "internal-use-only",
     "timezone": "UTC",
     "frequency": "1h",
-    "start_inclusive": "2020-02-26T04:00:00Z",
-    "end_exclusive": "2026-06-01T04:00:00Z",
+    "start_inclusive": "2020-01-29T04:00:00Z",
+    "end_exclusive": "2026-06-29T04:00:00Z",
     "rows": null,
     "columns": ["dte_reference_date", "load_mw"],
     "file_sha256": null,
@@ -22,15 +22,16 @@
   },
   "splits": {
     "horizon_hours": 168,
+    "fold_step_hours": 192,
     "validation": {
-      "start_inclusive": "2025-03-10T04:00:00Z",
+      "start_inclusive": "2025-02-10T04:00:00Z",
       "end_exclusive": "2025-06-02T04:00:00Z",
-      "folds": 12
+      "folds": 14
     },
     "evaluation": {
       "start_inclusive": "2025-06-02T04:00:00Z",
-      "end_exclusive": "2026-06-01T04:00:00Z",
-      "folds": 52
+      "end_exclusive": "2026-06-29T04:00:00Z",
+      "folds": 49
     },
     "max_train_hours": 43800
   },

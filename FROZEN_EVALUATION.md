@@ -24,13 +24,18 @@ All timestamps are UTC interval-beginning timestamps.
 
 | Partition | Start inclusive | End exclusive | Hours |
 |---|---|---|---:|
-| Snapshot | 2020-02-26 04:00 | 2026-06-01 04:00 | 54,888 |
-| Validation | 2025-03-10 04:00 | 2025-06-02 04:00 | 2,016 |
-| Evaluation | 2025-06-02 04:00 | 2026-06-01 04:00 | 8,736 |
+| Snapshot | 2020-01-29 04:00 | 2026-06-29 04:00 | 56,232 |
+| Validation | 2025-02-10 04:00 | 2025-06-02 04:00 | 2,688 |
+| Evaluation | 2025-06-02 04:00 | 2026-06-29 04:00 | 9,408 |
 
 The first 336 snapshot hours cover feature warm-up before the fixed five-year
-training window. Validation consists of 12 weekly folds and evaluation consists
-of 52 weekly folds.
+training window. Validation consists of 14 folds and evaluation of 49 folds.
+
+Each fold forecasts 168 hours. Fold origins are 192 hours apart, so every fold starts
+one UTC weekday later than the previous one: evaluation has seven folds for each start
+day and validation has two. Horizons never overlap, and the 24 hours between them are
+not scored (8,232 scored evaluation hours). With a fixed start day, first-day errors
+would describe a single weekday; the historical holdout always starts on a Friday.
 
 ## Target source
 
@@ -60,7 +65,7 @@ Therefore:
 ## Raw snapshot manifest
 
 Before freezing, an authorized custodian creates
-`data/frozen/pjme_20200226_20260601_raw_manifest.json` according to
+`data/frozen/pjme_20200129_20260629_raw_manifest.json` according to
 `schemas/pjm-snapshot-manifest-v1.schema.json`. It records retrieval time,
 redacted request URLs, contiguous UTC chunk boundaries, row counts, and SHA-256
 for every raw response. `api_key_recorded` must be `false`.
@@ -77,12 +82,12 @@ Once authorized data and the raw manifest exist:
 ```bash
 uv run gridcast one-shot freeze \
   --protocol protocols/pjme-2025-06-v1.json \
-  --dataset data/frozen/pjme_utc_20200226_20260601.parquet \
-  --raw-manifest data/frozen/pjme_20200226_20260601_raw_manifest.json
+  --dataset data/frozen/pjme_utc_20200129_20260629.parquet \
+  --raw-manifest data/frozen/pjme_20200129_20260629_raw_manifest.json
 ```
 
 The command accepts only a committed draft in a clean worktree. It validates all
-54,888 raw PJM records, reconstructs the canonical two-column dataset from the
+56,232 raw PJM records, reconstructs the canonical two-column dataset from the
 same bytes that are hashed, requires an exact match with the Parquet snapshot,
 and records file/dataframe/manifest hashes and retrieval time. Paths must be
 regular non-symlink files under `data/frozen`. An exclusive lock and atomic
@@ -125,11 +130,11 @@ matching local data hashes, and no prior sealed/aborted run. Prediction artifact
 must not contain targets or metrics. Scoring must be single-use, lock-protected,
 and terminal on failure. No `one-shot all` command should be introduced.
 
-The evaluation is weekly prequential: completed target observations from one
-week become available to the following week. Tabular models are refit each fold,
+The evaluation is weekly prequential: all target observations before a fold origin,
+including the unscored day, are available to that fold. Tabular models are refit each fold,
 foundation contexts update each fold, and calendar features are explicitly UTC.
 
-The weekly mode is prequential: after each completed week, that week’s target may
+The weekly mode is prequential: after each completed fold, observed targets may
 enter the next fold’s training history and foundation-model context. Tabular
 models are refit for every fold. Calendar features use UTC by design; this differs
 from the legacy wall-clock PJME feature semantics and is frozen explicitly.
