@@ -98,7 +98,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           if git show "origin/${{ github.base_ref }}:docs/serving/openapi.json" > /tmp/base-openapi.json 2>/dev/null; then
-            docker run --rm -v /tmp/base-openapi.json:/base-openapi.json:ro -v "$PWD:/work:ro" -w /work tufin/oasdiff:v1.11.1 breaking /base-openapi.json docs/serving/openapi.json --fail-on ERR
+            docker run --rm -v /tmp/base-openapi.json:/base-openapi.json:ro -v "$PWD:/work:ro" -w /work tufin/oasdiff:v1.46.0 breaking /base-openapi.json docs/serving/openapi.json --fail-on ERR
           else
             echo "No OpenAPI snapshot on base branch; skipping comparison."
           fi
