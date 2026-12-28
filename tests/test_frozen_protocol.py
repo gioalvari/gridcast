@@ -90,7 +90,7 @@ def _raw_manifest(tmp_path: Path, payload: dict[str, object]) -> Path:
                 "retrieved_at_utc": "2026-09-07T08:00:00Z",
                 "license_scope": "internal-use-only",
                 "api_key_recorded": False,
-                "total_rows": 56_232,
+                "total_rows": 135_791,
                 "chunks": [
                     {
                         "path": "data/frozen/raw.json",
@@ -98,13 +98,13 @@ def _raw_manifest(tmp_path: Path, payload: dict[str, object]) -> Path:
                             "https://api.pjm.com/api/v1/hrl_load_estimated?"
                             "load_area=PJME&fields=datetime_beginning_utc%3B"
                             "load_area%3Bestimated_load_hourly&"
-                            "datetime_beginning_utc=01%2F29%2F2020+04%3A00+to+"
+                            "datetime_beginning_utc=01%2F01%2F2011+05%3A00+to+"
                             "06%2F29%2F2026+03%3A00&sort=datetime_beginning_utc&"
-                            "order=asc&rowCount=60000&startRow=1"
+                            "order=asc&rowCount=140000&startRow=1"
                         ),
                         "start_inclusive": dataset["start_inclusive"],
                         "end_exclusive": dataset["end_exclusive"],
-                        "rows": 56_232,
+                        "rows": 135_791,
                         "sha256": digest,
                     }
                 ],
@@ -178,7 +178,7 @@ def test_freeze_protocol_records_hashes_atomically(tmp_path: Path) -> None:
 
     assert frozen.status == "frozen"
     assert reloaded == frozen
-    assert frozen.dataset.rows == 56_232
+    assert frozen.dataset.rows == 135_791
     assert frozen.dataset.file_sha256 is not None
     assert frozen.dataset.dataframe_sha256 is not None
     assert frozen.dataset.raw_manifest_sha256 is not None
@@ -580,11 +580,11 @@ def test_raw_request_must_match_declared_chunk(
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     url = manifest["chunks"][0]["request_url"]
     if mutation == "row_count":
-        url = url.replace("rowCount=60000", "rowCount=50000")
+        url = url.replace("rowCount=140000", "rowCount=50000")
     elif mutation == "start_row":
         url = url.replace("startRow=1", "startRow=2")
     elif mutation == "date_filter":
-        url = url.replace("01%2F29%2F2020", "01%2F30%2F2020")
+        url = url.replace("01%2F01%2F2011", "01%2F02%2F2011")
     else:
         url = url.replace("load_area%3B", "")
     manifest["chunks"][0]["request_url"] = url
@@ -805,3 +805,25 @@ def test_tracked_protocol_balances_start_weekdays() -> None:
         counts = starts.dayofweek.value_counts()
         assert len(counts) == 7 and counts.nunique() == 1
         assert starts[-1] + pd.Timedelta(hours=192) == split.end_exclusive
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("intervals", "calibration_window", "validation_only"),
+        ("intervals", "nominal_coverage", 0.9),
+        ("official_forecast", "vintage", "latest_available"),
+        ("official_forecast", "forecast_area", "RTO"),
+        ("features", "calendar_timezone", "UTC"),
+    ],
+)
+def test_protocol_rejects_changed_evaluation_rules(
+    section: str, field: str, value: object
+) -> None:
+    payload = _payload()
+    payload[section][field] = value  # type: ignore[index]
+    schema = json.loads(PROTOCOL_SCHEMA.read_text(encoding="utf-8"))
+
+    with pytest.raises(ValidationError):
+        FrozenEvaluationProtocol.model_validate_json(json.dumps(payload))
+    assert not Draft202012Validator(schema).is_valid(payload)

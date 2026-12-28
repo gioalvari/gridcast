@@ -4,9 +4,12 @@
 
 `protocols/pjme-2025-06-v1.json` reserves a separate UTC snapshot from PJM Data
 Miner `hrl_load_estimated`, filtered to `load_area=PJME`. It is not the same
-lineage as the legacy Kaggle CSV below. The draft requires 56,232 gap-free hourly
-interval-beginning rows from `2020-01-29T04:00:00Z` through
+lineage as the legacy Kaggle CSV below. The draft requires 135,791 gap-free hourly
+interval-beginning rows from `2011-01-01T05:00:00Z` through
 `2026-06-29T04:00:00Z`, with no interpolation or duplicate averaging.
+
+PJM lists the feed as available from 1998, but `PJME` coverage of the early years must be
+checked with a key before freezing.
 
 The source requires a PJM subscription key and is frozen for internal use unless
 an effective PJM-issued Redistribution License permits publication. Raw responses,
