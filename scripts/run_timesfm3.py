@@ -25,6 +25,7 @@ from gridcast.foundation import (
     write_foundation_artifacts,
 )
 from gridcast.foundation_models import TIMESFM_3
+from gridcast.one_shot import SPLITS, authorize_step, forecast_foundation
 from gridcast.provenance import file_sha256
 
 MODEL_ID = TIMESFM_3.model_id
@@ -157,9 +158,19 @@ def main() -> int:
     parser.add_argument("--horizon", type=int, default=168)
     parser.add_argument("--holdout-folds", type=int, default=52)
     parser.add_argument("--per-core-batch-size", type=int, default=1)
+    parser.add_argument(
+        "--protocol", type=Path, help="armed one-shot protocol; stores forecasts only"
+    )
+    parser.add_argument("--split", choices=SPLITS)
     args = parser.parse_args()
+    if (args.protocol is None) != (args.split is None):
+        parser.error("--protocol and --split must be used together")
+    if args.protocol is not None and (args.context_length, args.horizon) != (1024, 168):
+        parser.error("one-shot context and horizon are fixed by the protocol")
 
     _validate_runtime()
+    if args.protocol is not None:
+        authorize_step(args.protocol, args.split, TIMESFM_3.model_name)
     settings = TimesFM3Settings(per_core_batch_size=args.per_core_batch_size)
     if settings.per_core_batch_size < 1:
         parser.error("--per-core-batch-size must be positive")
@@ -173,7 +184,6 @@ def main() -> int:
         holdout_folds=args.holdout_folds,
         model_parameters=asdict(settings),
     )
-    data = pd.read_parquet(args.input)
     config_path = Path(
         hf_hub_download(
             repo_id=MODEL_ID,
@@ -197,25 +207,37 @@ def main() -> int:
     if forecaster.device != "cpu":
         msg = f"CPU benchmark requested but TimesFM 3 selected {forecaster.device}"
         raise RuntimeError(msg)
+    environment: dict[str, object] = {
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "torch": torch.__version__,
+        "timesfm": version("timesfm"),
+        "device": forecaster.device,
+        "checkpoint_sha256": checkpoint_sha256,
+        "checkpoint_config_sha256": config_sha256,
+        "dependency_lock_sha256": _required_digest(
+            Path("scripts/timesfm3-requirements.txt")
+        ),
+        "installed_packages": _installed_packages(),
+    }
+    if args.protocol is not None:
+        forecast_foundation(
+            args.protocol,
+            args.split,
+            config.model_name,
+            forecaster,
+            asdict(settings),
+            environment,
+        )
+        return 0
+    data = pd.read_parquet(args.input)
     result = run_foundation_benchmark(data, forecaster, config)
     write_foundation_artifacts(
         result,
         config,
         data,
         args.output_dir,
-        environment={
-            "python": platform.python_version(),
-            "platform": platform.platform(),
-            "torch": torch.__version__,
-            "timesfm": version("timesfm"),
-            "device": forecaster.device,
-            "checkpoint_sha256": checkpoint_sha256,
-            "checkpoint_config_sha256": config_sha256,
-            "dependency_lock_sha256": _required_digest(
-                Path("scripts/timesfm3-requirements.txt")
-            ),
-            "installed_packages": _installed_packages(),
-        },
+        environment=environment,
     )
     print(result.metrics)
     return 0

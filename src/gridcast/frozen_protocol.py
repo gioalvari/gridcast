@@ -897,7 +897,6 @@ def protocol_status(path: Path) -> dict[str, object]:
         "evaluation_end": protocol.splits.evaluation.end_exclusive.astimezone(
             UTC
         ).isoformat(),
-        "model_execution_allowed": False,
     }
 
 

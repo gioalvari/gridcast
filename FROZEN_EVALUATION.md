@@ -10,8 +10,7 @@ the data or that foundation-model pretraining excludes it.
 
 The tracked protocol is `protocols/pjme-2025-06-v1.json`. Its state is `draft`.
 Dataset hashes are intentionally `null`, and no GridCast command can train or
-score models from this protocol. This phase adds only schema validation, status
-reporting, and local snapshot freezing.
+forecast from it until it is frozen and armed. Scoring is not implemented yet.
 
 ```bash
 uv run gridcast one-shot status \
@@ -121,7 +120,7 @@ identify the prior clean draft commit, preserving the preregistration chain.
 
 ## Fixed model family
 
-The protocol specifies, but does not execute:
+The protocol specifies:
 
 - daily seasonal naive;
 - LightGBM and CatBoost validation candidates;
@@ -165,21 +164,43 @@ also uses weather forecasts that the other models do not have. On the other hand
 read load up to the hour before the origin, while the estimated feed is published only
 twice a week. The setup assumes immediate access to load and is not a live simulation.
 
-## Future gated phases
+## Execution
 
-Protocol-controlled one-shot model execution remains intentionally unavailable.
-Existing exploratory benchmark commands still accept arbitrary input paths and
-must not be pointed at the frozen snapshot. A later PR must add:
+After the freeze commit is tagged, each step below runs once:
 
-```text
-draft -> frozen -> armed -> selected -> forecasting -> ready_to_score -> sealed
+```bash
+P=protocols/pjme-2025-06-v1.json
+uv run --extra extended gridcast one-shot arm --protocol $P \
+  --confirm-sha256 <SHA-256 from status>
+uv run --extra extended gridcast one-shot forecast --protocol $P --split validation
+uv run gridcast one-shot select --protocol $P
+uv run --extra extended gridcast one-shot forecast --protocol $P --split evaluation
+make timesfm ARGS="--protocol $P --split validation"
+make timesfm ARGS="--protocol $P --split evaluation"
+make timesfm3 ARGS="--protocol $P --split validation"
+make timesfm3 ARGS="--protocol $P --split evaluation"
 ```
 
-Before `armed`, it must require the frozen protocol committed unchanged at a
-clean `HEAD`, the declared frozen tag, manual confirmation of protocol SHA-256,
-matching local data hashes, and no prior sealed/aborted run. Prediction artifacts
-must not contain targets or metrics. Scoring must be single-use, lock-protected,
-and terminal on failure. No `one-shot all` command should be introduced.
+```text
+draft -> frozen -> armed -> selected -> forecasting -> ready_to_score
+```
+
+Every step requires the frozen protocol committed unchanged, a clean worktree, the
+declared tag at `HEAD`, the same commit used when arming, and matching data digests.
+Evaluation forecasts also require the validation selection. A step is published only
+when complete and is never replaced; one that fails publishes nothing and can be run
+again, because no evaluation error has been shown.
+
+Results go to `data/frozen/runs/<protocol_id>`. Forecast files contain no observed
+target or metric column. The daily naive forecast necessarily repeats load observed
+before its origin. The only errors reported are the validation errors used by `select`.
+
+These gates prevent accidents. They cannot stop someone from deleting the run directory
+or using another clone.
+
+**Do not freeze yet:** single-use scoring and the official PJM forecast download are not
+implemented. Freezing now would fix the code before they exist. Exploratory benchmark
+commands accept any input path and must not be pointed at the snapshot.
 
 The evaluation is weekly prequential: all target observations before a fold origin,
 including the unscored day, are available to that fold. Tabular models are refit each fold,
